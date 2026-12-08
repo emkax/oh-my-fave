@@ -6,12 +6,17 @@ rust-version.workspace = true
 license.workspace = true
 
 [[bin]]
+name = "ohmyfave"
+path = "src/bin/ohmyfave.rs"
+
+[[bin]]
 name = "harness"
 path = "src/main.rs"
 
 [dependencies]
 chrono.workspace = true
 clap.workspace = true
+crossterm.workspace = true
 harness-context.workspace = true
 harness-core.workspace = true
 harness-github.workspace = true
@@ -21,6 +26,7 @@ harness-policy.workspace = true
 harness-store.workspace = true
 harness-workflow.workspace = true
 harness-workspace.workspace = true
+ratatui.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

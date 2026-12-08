@@ -91,7 +91,7 @@ fn migration_restart_cas_cross_project_and_artifact_integrity() {
     // Open fresh SQLite store, run migration, insert data.
     {
         let store = SqliteStore::open(&tmp.0).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 1);
+        assert_eq!(store.schema_version().unwrap(), 2);
 
         store
             .create_or_get_project(&ProjectRecord {

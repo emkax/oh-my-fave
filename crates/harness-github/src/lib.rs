@@ -3,6 +3,7 @@
 pub mod client;
 pub mod mock;
 pub mod sync;
+pub mod webhooks;
 
 pub use client::{
     GitHubClient, GitHubConfig, GitHubHttpResponse, GitHubToken, GitHubTransport, HttpMethod,
@@ -15,4 +16,8 @@ pub use mock::{MockGitHubAdapter, MockGitHubBehavior, MockIssueRecord};
 pub use sync::{
     DraftPrSummary, GitHubOutboxPublisher, SyncPolicyConfig, SyncTicketOutcome,
     deterministic_op_id, make_sync_approval_digest,
+};
+pub use webhooks::{
+    WebhookConflict, WebhookHeaders, WebhookProcessor, WebhookReconcileOutcome,
+    compute_github_signature, verify_github_signature,
 };

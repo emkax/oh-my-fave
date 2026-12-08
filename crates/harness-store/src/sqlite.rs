@@ -16,6 +16,7 @@ use crate::models::{
 };
 
 const MIGRATION_0001: &str = include_str!("../migrations/0001_initial.sql");
+const MIGRATION_0002: &str = include_str!("../migrations/0002_post_mvp.sql");
 
 fn map_sql_err(err: rusqlite::Error) -> HarnessError {
     HarnessError::Io(format!("sqlite error: {err}"))
@@ -127,6 +128,24 @@ impl SqliteStore {
             tx.execute(
                 "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
                 params![1_i64, Utc::now().to_rfc3339()],
+            )
+            .map_err(map_sql_err)?;
+        }
+
+        let applied_v2: Option<i64> = tx
+            .query_row(
+                "SELECT version FROM schema_migrations WHERE version = 2",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(map_sql_err)?;
+
+        if applied_v2.is_none() {
+            tx.execute_batch(MIGRATION_0002).map_err(map_sql_err)?;
+            tx.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+                params![2_i64, Utc::now().to_rfc3339()],
             )
             .map_err(map_sql_err)?;
         }
@@ -1310,6 +1329,66 @@ impl SqliteStore {
                 created_at: parse_dt(&c_at)?,
                 updated_at: parse_dt(&u_at)?,
             });
+        }
+        Ok(out)
+    }
+
+    /// Atomically records a GitHub webhook delivery ID once. Returns `true` if newly inserted,
+    /// or `false` if this delivery ID was already seen (replay protection).
+    pub fn record_webhook_delivery_once(
+        &self,
+        delivery_id: &str,
+        event_type: &str,
+        payload_digest: &str,
+    ) -> Result<bool> {
+        if delivery_id.trim().is_empty() || delivery_id.len() > 128 {
+            return Err(HarnessError::Validation(
+                "webhook delivery_id must be 1..=128 characters".into(),
+            ));
+        }
+        let conn = self.conn.lock().expect("sqlite lock");
+        let inserted = conn
+            .execute(
+                "INSERT OR IGNORE INTO webhook_deliveries (delivery_id, event_type, payload_digest, received_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![delivery_id, event_type, payload_digest, Utc::now().to_rfc3339()],
+            )
+            .map_err(map_sql_err)?;
+        Ok(inserted == 1)
+    }
+
+    pub fn list_outbox_ops_for_ticket(
+        &self,
+        project_id: &ProjectId,
+        ticket_id: &TicketId,
+    ) -> Result<Vec<OutboxOperationRecord>> {
+        let conn = self.conn.lock().expect("sqlite lock");
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, project_id, plan_id, ticket_id, kind, status, revision, attempts, last_error, payload_json, updated_at
+                 FROM outbox_operations WHERE project_id = ?1 AND ticket_id = ?2 ORDER BY id ASC",
+            )
+            .map_err(map_sql_err)?;
+        let rows = stmt
+            .query_map(params![project_id.as_str(), ticket_id.as_str()], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, u32>(6)?,
+                    r.get::<_, u32>(7)?,
+                    r.get::<_, Option<String>>(8)?,
+                    r.get::<_, String>(9)?,
+                    r.get::<_, String>(10)?,
+                ))
+            })
+            .map_err(map_sql_err)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(parse_outbox_row(row.map_err(map_sql_err)?)?);
         }
         Ok(out)
     }

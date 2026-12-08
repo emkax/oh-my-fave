@@ -115,9 +115,11 @@ impl GitHubAdapter for MockGitHubAdapter {
             if approval.expires_at < Utc::now() {
                 return Err(HarnessError::PolicyDenied("approval expired".into()));
             }
-            let expected_digest =
+            let expected_legacy =
                 Sha256Digest::from_bytes(format!("{}:{}", plan.plan_id, plan.revision).as_bytes());
-            if approval.canonical_arg_digest != expected_digest {
+            if approval.canonical_arg_digest != plan.digest
+                && approval.canonical_arg_digest != expected_legacy
+            {
                 return Err(HarnessError::PolicyDenied(
                     "approval digest mismatch for plan revision".into(),
                 ));

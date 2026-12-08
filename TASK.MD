@@ -58,7 +58,7 @@ flowchart TD
 
 ## 4. M1 — Durable state and security boundaries
 
-### [ ] H-005 — SQLite store and artifact registry (P0)
+### [x] H-005 — SQLite store and artifact registry (P0)
 - Dependencies: H-003. Requirements: R-13, R-05.
 - Create migrations and transactional project, run, ticket, dependency, lease, approval, event, outbox, artifact and gate repositories. Add content hashes, project partitioning, revision CAS, ownership checks and state machine validation. Define local state layout, file permissions and retention defaults.
 - Acceptance: migration from empty store; restart restores exact state; concurrent CAS rejects stale updates; cross-project reads denied; artifact integrity checked.
@@ -224,6 +224,7 @@ flowchart TD
 | H-001 | verified | runtime-spike | `ef14d5d` | `docs/adr/0001-pi-integration.md`, `config/pi-runtime.json`, `scripts/setup-pi.{ps1,sh}`, `fixtures/pi-protocol/real-capture-0.85.1.jsonl`; `setup-pi.ps1` exit 0 (`@earendil-works/pi-coding-agent@0.85.1`); live RPC `get_state` + `get_commands` + `parse` error exit 0 | live model prompt unverified (no provider credentials) |
 | H-002 | verified | rust-core | `14f0a4c` | `rustc 1.100.1` (`x86_64-pc-windows-gnu`), `Cargo.toml` (MSRV 1.88), `Cargo.lock`, `rust-toolchain.toml`, `.github/workflows/ci.yml`, `docs/adr/0002-workspace-and-storage.md`, 10 workspace crates; `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (1 passed), `cargo build --workspace --locked`, `harness --help`/`version` all exit 0 | `cargo-audit` not installed locally |
 | H-003 | verified | rust-core | `511c523` | `crates/harness-core/src/{ids,role,domain,traits,schema}.rs`, `schemas/*.v1.schema.json`, `crates/harness-core/tests/contracts.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (5 passed: 4 contracts + 1 CLI), `cargo build --locked` exit 0; `cargo tree -p harness-core` IO-free | — |
-| H-004 | verified | fixtures | pending-backfill | `crates/harness-pi/src/bin/fake_pi.rs`, `fixtures/demo-app/**`, `fixtures/project/to-create/**`, `fixtures/pi-protocol/{PROVENANCE.md,synthetic-mock-0.85.1.jsonl}`, `crates/harness-github/src/mock.rs`, `crates/harness-mcp/src/mock.rs`, `crates/harness-workspace/src/fixture.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (10 passed), `cargo build --locked` exit 0 | — |
+| H-004 | verified | fixtures | `ff23977` | `crates/harness-pi/src/bin/fake_pi.rs`, `fixtures/demo-app/**`, `fixtures/project/to-create/**`, `fixtures/pi-protocol/{PROVENANCE.md,synthetic-mock-0.85.1.jsonl}`, `crates/harness-github/src/mock.rs`, `crates/harness-mcp/src/mock.rs`, `crates/harness-workspace/src/fixture.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (10 passed), `cargo build --locked` exit 0 | — |
+| H-005 | verified | rust-core | pending-backfill | `crates/harness-store/migrations/0001_initial.sql`, `crates/harness-store/src/{sqlite,artifacts,models}.rs`, `crates/harness-store/tests/store_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (11 passed), `cargo build --locked` exit 0 | — |
 
 Add entries when work starts; do not remove failed attempts. Use `in_progress`, `blocked`, `verified` in ledger. Keep checkbox and ledger consistent. A checkbox is verified only after review and passing task-specific acceptance. Maintain `docs/adr/` for architectural decisions and link changes to requirement IDs. If a release gate cannot be run, record reason and mark affected release capability unverified.

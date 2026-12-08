@@ -13,14 +13,14 @@ risk = "medium"
 name = "read_file"
 description = "Read a scoped file inside the ticket worktree"
 required_capability = "read_project_source"
-allowed_roles = ["project-manager", "back-end", "front-end", "testing", "god-mode"]
+allowed_roles = ["project-manager", "back-end", "front-end", "testing", "god-mode", "reviewer", "security", "devops"]
 input_schema_json = '{"type":"object","required":["path"],"properties":{"path":{"type":"string"}}}'
 
 [[servers.tools]]
 name = "list_dir"
 description = "List entries in a scoped worktree directory"
 required_capability = "read_project_source"
-allowed_roles = ["project-manager", "back-end", "front-end", "testing", "god-mode"]
+allowed_roles = ["project-manager", "back-end", "front-end", "testing", "god-mode", "reviewer", "security", "devops"]
 input_schema_json = '{"type":"object","required":["path"],"properties":{"path":{"type":"string"}}}'
 
 [[servers.tools]]
@@ -94,5 +94,46 @@ risk = "low"
 name = "docs_search"
 description = "Search vetted technical documentation"
 required_capability = "read_project_source"
-allowed_roles = ["project-manager", "back-end", "front-end", "testing", "god-mode"]
+allowed_roles = ["project-manager", "back-end", "front-end", "testing", "god-mode", "reviewer", "security", "devops"]
 input_schema_json = '{"type":"object","required":["query"],"properties":{"query":{"type":"string"}}}'
+
+[[servers]]
+id = "design-figma"
+transport = "streamable_http"
+version = "1.0.0"
+digest = "sha256:design-figma-v1"
+url = "https://design.example.invalid/mcp"
+secret_refs = ["FIGMA_ACCESS_TOKEN"]
+allow_local_dev = false
+risk = "low"
+
+[[servers.tools]]
+name = "design_fetch_spec"
+description = "Read-only fetch of Figma component tokens and screen layout metadata"
+required_capability = "read_project_source"
+allowed_roles = ["project-manager", "front-end", "god-mode", "reviewer"]
+input_schema_json = '{"type":"object","required":["url"],"properties":{"url":{"type":"string"}}}'
+
+[[servers]]
+id = "docs-workspace"
+transport = "streamable_http"
+version = "1.0.0"
+digest = "sha256:docs-workspace-v1"
+url = "https://docs-workspace.example.invalid/mcp"
+secret_refs = ["DOCS_WRITE_TOKEN"]
+allow_local_dev = false
+risk = "medium"
+
+[[servers.tools]]
+name = "doc_preview_update"
+description = "Generate a dry-run diff preview and digest for an external doc page"
+required_capability = "read_planning_inputs"
+allowed_roles = ["project-manager", "god-mode"]
+input_schema_json = '{"type":"object","required":["url","new_content"],"properties":{"url":{"type":"string"},"new_content":{"type":"string"}}}'
+
+[[servers.tools]]
+name = "doc_apply_update"
+description = "Apply an operator-approved external doc page update bound to preview digest"
+required_capability = "publish_git_hub_plan"
+allowed_roles = ["project-manager", "god-mode"]
+input_schema_json = '{"type":"object","required":["url","preview_digest","approval_id"],"properties":{"url":{"type":"string"},"preview_digest":{"type":"string"},"approval_id":{"type":"string"}}}'

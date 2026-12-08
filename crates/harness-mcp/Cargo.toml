@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+chrono.workspace = true
 harness-core.workspace = true
 harness-policy.workspace = true
 hex.workspace = true

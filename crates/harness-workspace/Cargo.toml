@@ -10,8 +10,12 @@ chrono.workspace = true
 harness-core.workspace = true
 harness-store.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+harness-policy.workspace = true
 
 [lints]
 workspace = true

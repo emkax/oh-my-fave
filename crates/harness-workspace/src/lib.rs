@@ -1,9 +1,13 @@
 //! Git worktree isolation, scope leases, OS/container probes, and scoped fs/command broker.
 
+pub mod broker;
 pub mod fixture;
 pub mod isolation;
 pub mod worktree;
 
+pub use broker::{
+    CommandBroker, CommandOutput, CommandProfile, ExecutionBoundary, FsBroker, SessionIdentity,
+};
 pub use fixture::TempGitFixture;
 pub use isolation::{
     DockerIsolationBackend, FixtureSandboxBackend, IsolationKind, IsolationProbe, IsolationStatus,

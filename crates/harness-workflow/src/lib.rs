@@ -1,5 +1,6 @@
 //! PM intake/generation, DAG scheduler, specialist execution, QA verification, and recovery.
 
+pub mod documents;
 pub mod god_mode;
 pub mod intake;
 pub mod integration;
@@ -11,6 +12,10 @@ pub mod scheduler;
 pub mod specialists;
 pub mod verification;
 
+pub use documents::{
+    ParsedDocument, ParsedPdf, ParsedSheet, ParsedSpreadsheet, build_minimal_pdf_bytes,
+    parse_docx_bytes, parse_pdf_bytes, parse_xlsx_bytes, write_docx_bytes, write_xlsx_bytes,
+};
 pub use god_mode::{GodModeCoordinator, GodModeDecision, GodModeProposal};
 pub use intake::{
     DEFAULT_MAX_INTAKE_FILE_BYTES, IntakeFileDisposition, IntakeFileRecord, IntakeInventoryPreview,

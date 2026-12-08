@@ -7,15 +7,18 @@ license.workspace = true
 
 [dependencies]
 chrono.workspace = true
+flate2.workspace = true
 harness-core.workspace = true
 harness-github.workspace = true
 harness-policy.workspace = true
 harness-store.workspace = true
 harness-workspace.workspace = true
+quick-xml.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
 harness-context.workspace = true

@@ -41,8 +41,8 @@ fn intake_inspects_fixtures_diagnostics_binary_files_and_frames_untrusted_data()
         tc.join("examples/prompt-injection.md"),
     )
     .unwrap();
-    // Add an unsupported binary xlsx and a secret .env file.
-    fs::write(tc.join("examples/budget.xlsx"), b"PK\x03\x04fake").unwrap();
+    // Add a macro-enabled .xlsm (unsupported binary) and a secret .env file.
+    fs::write(tc.join("examples/macro_budget.xlsm"), b"PK\x03\x04fake").unwrap();
     fs::write(tc.join("requests/.env"), b"OPENAI_API_KEY=sk-secret123456").unwrap();
 
     let preview = inspect_to_create(
@@ -60,7 +60,7 @@ fn intake_inspects_fixtures_diagnostics_binary_files_and_frames_untrusted_data()
             && f.sha256.is_some()
     }));
     assert!(preview.files.iter().any(|f| {
-        f.relative_path == "to-create/examples/budget.xlsx"
+        f.relative_path == "to-create/examples/macro_budget.xlsm"
             && matches!(
                 f.disposition,
                 IntakeFileDisposition::UnsupportedBinary { .. }

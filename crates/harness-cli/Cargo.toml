@@ -1,0 +1,28 @@
+[package]
+name = "harness-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "harness"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+harness-context.workspace = true
+harness-core.workspace = true
+harness-github.workspace = true
+harness-mcp.workspace = true
+harness-pi.workspace = true
+harness-policy.workspace = true
+harness-store.workspace = true
+harness-workflow.workspace = true
+harness-workspace.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

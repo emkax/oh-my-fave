@@ -139,7 +139,7 @@ flowchart TD
 
 ## 7. M4 — Specialists and independent verification
 
-### [ ] H-020 — Backend execution role (P1)
+### [x] H-020 — Backend execution role (P1)
 - Dependencies: H-008, H-013, H-017. Requirements: R-03, R-05, R-09.
 - Build approved ticket context, backend skill/tool profile, scoped worktree, contract-aware implementation, migration evidence, unit/integration commands and structured handoff. Handle schema changes as revised contract proposals.
 - Acceptance: mock/fixture changes backend only, tests run and SHA captured; frontend or production writes denied; malformed handoff blocks readiness.
@@ -239,6 +239,7 @@ flowchart TD
 | H-016 | verified | workflow | `56aacc4` | `crates/harness-workflow/src/pm.rs`, `crates/harness-workflow/tests/pm_generation_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (31 passed), `cargo build --locked` exit 0 | — |
 | H-017 | verified | workflow | `fdb3930` | `crates/harness-workflow/src/plan.rs`, `crates/harness-workflow/tests/plan_approval_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (33 passed incl. 2 plan/DAG tests), `cargo build --locked` exit 0 | — |
 | H-018 | verified | workflow | `9a3af43` | `crates/harness-github/src/client.rs`, `crates/harness-github/tests/github_client_tests.rs` (`reqwest 0.12.28` `rustls-tls`); `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (36 passed incl. 3 GitHub client/loopback HTTP tests), `cargo build --locked` exit 0 | live GitHub API gated on credentials (mock & loopback HTTP verified) |
-| H-019 | verified | github | pending-backfill | `crates/harness-store/src/sqlite.rs`, `crates/harness-github/src/sync.rs`, `crates/harness-github/tests/github_sync_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (38 passed incl. 2 durable outbox/reconciliation tests), `cargo build --locked` exit 0 | live disposable GitHub repo sync skipped (no credentials/approval; mock stateful API + SQLite outbox verified) |
+| H-019 | verified | github | `6b9e196` | `crates/harness-store/src/sqlite.rs`, `crates/harness-github/src/sync.rs`, `crates/harness-github/tests/github_sync_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (38 passed incl. 2 durable outbox/reconciliation tests), `cargo build --locked` exit 0 | live disposable GitHub repo sync skipped (no credentials/approval; mock stateful API + SQLite outbox verified) |
+| H-020 | verified | workflow | pending-backfill | `crates/harness-workflow/src/specialists.rs`, `crates/harness-workflow/tests/specialist_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (40 passed incl. 2 backend specialist tests), `cargo build --locked` exit 0 | stub executor used for offline runs (live Pi LLM prompt credential-gated) |
 
 Add entries when work starts; do not remove failed attempts. Use `in_progress`, `blocked`, `verified` in ledger. Keep checkbox and ledger consistent. A checkbox is verified only after review and passing task-specific acceptance. Maintain `docs/adr/` for architectural decisions and link changes to requirement IDs. If a release gate cannot be run, record reason and mark affected release capability unverified.

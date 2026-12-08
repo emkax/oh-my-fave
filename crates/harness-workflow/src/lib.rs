@@ -1,11 +1,16 @@
 //! PM intake/generation, DAG scheduler, specialist execution, QA verification, and recovery.
 
 pub mod intake;
+pub mod plan;
 pub mod pm;
 
 pub use intake::{
     DEFAULT_MAX_INTAKE_FILE_BYTES, IntakeFileDisposition, IntakeFileRecord, IntakeInventoryPreview,
     IntakeSourceKind, init_to_create_workspace, inspect_to_create, planned_pm_output_filenames,
+};
+pub use plan::{
+    ValidatedPlanGraph, approve_plan_revision, ensure_plan_executable,
+    invalidate_on_plan_revision_change, store_validated_draft_plan, validate_plan_graph,
 };
 pub use pm::{
     DeterministicFixturePmGenerator, GeneratedManifest, PmDraftGenerator, PmDraftPayload,

@@ -122,7 +122,7 @@ flowchart TD
 - Implement project-manager prompt and structured generation of requirement, stories, AC, architecture, contract/data model, risk/test plan and ticket candidates. Render validated Markdown/CSV/JSON and manifest. Record assumptions/open questions, source refs and digest. Add preview and bounded schema repair.
 - Acceptance: fixture brief yields coherent validated artifacts, unique IDs, AC coverage and visible assumptions; invalid/missing required output blocks review; PM cannot edit app source or run arbitrary shell.
 
-### [ ] H-017 — Ticket graph validation and plan approval (P0)
+### [x] H-017 — Ticket graph validation and plan approval (P0)
 - Dependencies: H-016, H-005, H-006. Requirements: R-05, R-08, R-11.
 - Validate dependency DAG, role/scope, AC coverage, contract refs and approval digest. Implement plan review, approval and immutable revisions; stale downstream ticket and gate invalidation after changes.
 - Acceptance: cycle/missing dependency/out-of-scope writes/AC gaps rejected; approved revision immutable; approval does not authorize unrelated external mutation; stale revision cannot execute.
@@ -236,6 +236,7 @@ flowchart TD
 | H-013 | verified | pi-integration | `62fcb17` | `pi-bridge/{package.json,tsconfig.json,src/harness-bridge.ts}`, `crates/harness-pi/src/factory.rs`, `crates/harness-pi/tests/role_session_factory.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (28 passed incl. live Pi `0.85.1` loading `harness-bridge.ts` & exact inventory check), `cargo build --locked` exit 0 | standalone `tsc` not installed globally (TS loaded & executed by Pi `0.85.1` `jiti`) |
 | H-014 | verified | rust-core | `67c6bad` | `crates/harness-context/src/optimization.rs`, `crates/harness-context/tests/optimization_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (29 passed incl. 64-tool baseline >=40% token reduction across all 5 roles), `cargo build --locked` exit 0 | estimated schema tokens (`chars_div_4`, not live LLM billing) |
 | H-015 | verified | workflow | `c048d40` | `crates/harness-workflow/src/intake.rs`, `crates/harness-workflow/tests/intake_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (30 passed), `cargo build --locked` exit 0 | — |
-| H-016 | verified | workflow | pending-backfill | `crates/harness-workflow/src/pm.rs`, `crates/harness-workflow/tests/pm_generation_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (31 passed), `cargo build --locked` exit 0 | — |
+| H-016 | verified | workflow | `56aacc4` | `crates/harness-workflow/src/pm.rs`, `crates/harness-workflow/tests/pm_generation_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (31 passed), `cargo build --locked` exit 0 | — |
+| H-017 | verified | workflow | pending-backfill | `crates/harness-workflow/src/plan.rs`, `crates/harness-workflow/tests/plan_approval_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (33 passed incl. 2 plan/DAG tests), `cargo build --locked` exit 0 | — |
 
 Add entries when work starts; do not remove failed attempts. Use `in_progress`, `blocked`, `verified` in ledger. Keep checkbox and ledger consistent. A checkbox is verified only after review and passing task-specific acceptance. Maintain `docs/adr/` for architectural decisions and link changes to requirement IDs. If a release gate cannot be run, record reason and mark affected release capability unverified.

@@ -3,9 +3,10 @@ use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Utc};
 use harness_core::{
-    ApprovalId, ApprovalRecord, ArtifactId, ArtifactRef, GitSha, HarnessError, LeaseId, PlanId,
-    PlanRevision, PlanStatus, ProjectId, Result, RunId, RunStatus, SafePathPattern, ScopeLease,
-    SessionId, Sha256Digest, Ticket, TicketId, TicketStatus, VerificationResult,
+    ApprovalId, ApprovalRecord, ArtifactId, ArtifactRef, GitSha, HarnessError, LeaseId,
+    OperationId, PlanId, PlanRevision, PlanStatus, ProjectId, Result, RunId, RunStatus,
+    SafePathPattern, ScopeLease, SessionId, Sha256Digest, Ticket, TicketId, TicketStatus,
+    VerificationResult,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -1063,4 +1064,290 @@ impl SqliteStore {
         }
         Ok(out)
     }
+
+    pub fn get_github_mapping(
+        &self,
+        project_id: &ProjectId,
+        ticket_id: &TicketId,
+    ) -> Result<Option<GitHubMappingRecord>> {
+        let conn = self.conn.lock().expect("sqlite lock");
+        let row = conn
+            .query_row(
+                "SELECT project_id, ticket_id, issue_number, issue_node_id, project_item_id, last_synced_revision, updated_at
+                 FROM github_mappings WHERE project_id = ?1 AND ticket_id = ?2",
+                params![project_id.as_str(), ticket_id.as_str()],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, Option<String>>(4)?,
+                        r.get::<_, u32>(5)?,
+                        r.get::<_, String>(6)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(map_sql_err)?;
+        row.map(
+            |(proj_s, tkt_s, num, node_id, item_id, rev, u_at)| -> Result<GitHubMappingRecord> {
+                Ok(GitHubMappingRecord {
+                    project_id: ProjectId::new(proj_s)?,
+                    ticket_id: TicketId::new(tkt_s)?,
+                    issue_number: u64::try_from(num)
+                        .map_err(|_| HarnessError::Validation("negative issue number".into()))?,
+                    issue_node_id: node_id,
+                    project_item_id: item_id,
+                    last_synced_revision: rev,
+                    updated_at: parse_dt(&u_at)?,
+                })
+            },
+        )
+        .transpose()
+    }
+
+    pub fn list_github_mappings(&self, project_id: &ProjectId) -> Result<Vec<GitHubMappingRecord>> {
+        let conn = self.conn.lock().expect("sqlite lock");
+        let mut stmt = conn
+            .prepare(
+                "SELECT project_id, ticket_id, issue_number, issue_node_id, project_item_id, last_synced_revision, updated_at
+                 FROM github_mappings WHERE project_id = ?1 ORDER BY ticket_id ASC",
+            )
+            .map_err(map_sql_err)?;
+        let rows = stmt
+            .query_map(params![project_id.as_str()], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                    r.get::<_, u32>(5)?,
+                    r.get::<_, String>(6)?,
+                ))
+            })
+            .map_err(map_sql_err)?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (proj_s, tkt_s, num, node_id, item_id, rev, u_at) = row.map_err(map_sql_err)?;
+            out.push(GitHubMappingRecord {
+                project_id: ProjectId::new(proj_s)?,
+                ticket_id: TicketId::new(tkt_s)?,
+                issue_number: u64::try_from(num)
+                    .map_err(|_| HarnessError::Validation("negative issue number".into()))?,
+                issue_node_id: node_id,
+                project_item_id: item_id,
+                last_synced_revision: rev,
+                updated_at: parse_dt(&u_at)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn get_outbox_op(
+        &self,
+        project_id: &ProjectId,
+        op_id: &OperationId,
+    ) -> Result<Option<OutboxOperationRecord>> {
+        let conn = self.conn.lock().expect("sqlite lock");
+        let row = conn
+            .query_row(
+                "SELECT id, project_id, plan_id, ticket_id, kind, status, revision, attempts, last_error, payload_json, updated_at
+                 FROM outbox_operations WHERE project_id = ?1 AND id = ?2",
+                params![project_id.as_str(), op_id.as_str()],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
+                        r.get::<_, u32>(6)?,
+                        r.get::<_, u32>(7)?,
+                        r.get::<_, Option<String>>(8)?,
+                        r.get::<_, String>(9)?,
+                        r.get::<_, String>(10)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(map_sql_err)?;
+        row.map(parse_outbox_row).transpose()
+    }
+
+    pub fn list_outbox_ops(
+        &self,
+        project_id: &ProjectId,
+        plan_id: &PlanId,
+    ) -> Result<Vec<OutboxOperationRecord>> {
+        let conn = self.conn.lock().expect("sqlite lock");
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, project_id, plan_id, ticket_id, kind, status, revision, attempts, last_error, payload_json, updated_at
+                 FROM outbox_operations WHERE project_id = ?1 AND plan_id = ?2 ORDER BY id ASC",
+            )
+            .map_err(map_sql_err)?;
+        let rows = stmt
+            .query_map(params![project_id.as_str(), plan_id.as_str()], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, u32>(6)?,
+                    r.get::<_, u32>(7)?,
+                    r.get::<_, Option<String>>(8)?,
+                    r.get::<_, String>(9)?,
+                    r.get::<_, String>(10)?,
+                ))
+            })
+            .map_err(map_sql_err)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(parse_outbox_row(row.map_err(map_sql_err)?)?);
+        }
+        Ok(out)
+    }
+
+    pub fn update_outbox_cas(
+        &self,
+        project_id: &ProjectId,
+        op_id: &OperationId,
+        expected_revision: u32,
+        next_status: OutboxStatus,
+        last_error: Option<&str>,
+        payload: &serde_json::Value,
+    ) -> Result<u32> {
+        let payload_s = serde_json::to_string(payload)
+            .map_err(|e| HarnessError::Validation(format!("serialize outbox payload: {e}")))?;
+        let conn = self.conn.lock().expect("sqlite lock");
+        let changed = conn
+            .execute(
+                "UPDATE outbox_operations
+                 SET status = ?1, revision = revision + 1, attempts = attempts + 1, last_error = ?2, payload_json = ?3, updated_at = ?4
+                 WHERE id = ?5 AND project_id = ?6 AND revision = ?7",
+                params![
+                    next_status.as_str(),
+                    last_error,
+                    payload_s,
+                    Utc::now().to_rfc3339(),
+                    op_id.as_str(),
+                    project_id.as_str(),
+                    expected_revision
+                ],
+            )
+            .map_err(map_sql_err)?;
+        if changed == 0 {
+            return Err(HarnessError::StateConflict(format!(
+                "CAS failed updating outbox operation {op_id} at rev {expected_revision}"
+            )));
+        }
+        Ok(expected_revision + 1)
+    }
+
+    pub fn list_approvals(&self, project_id: &ProjectId) -> Result<Vec<ApprovalRecord>> {
+        let conn = self.conn.lock().expect("sqlite lock");
+        let mut stmt = conn
+            .prepare(
+                "SELECT payload_json FROM approvals WHERE project_id = ?1 ORDER BY created_at ASC",
+            )
+            .map_err(map_sql_err)?;
+        let rows = stmt
+            .query_map(params![project_id.as_str()], |r| r.get::<_, String>(0))
+            .map_err(map_sql_err)?;
+        let mut out = Vec::new();
+        for row in rows {
+            let raw = row.map_err(map_sql_err)?;
+            out.push(
+                serde_json::from_str(&raw)
+                    .map_err(|e| HarnessError::Validation(format!("corrupt approval json: {e}")))?,
+            );
+        }
+        Ok(out)
+    }
+
+    pub fn list_runs(&self, project_id: &ProjectId) -> Result<Vec<RunRecord>> {
+        let conn = self.conn.lock().expect("sqlite lock");
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, project_id, plan_id, role, status, revision, policy_revision, created_at, updated_at
+                 FROM runs WHERE project_id = ?1 ORDER BY created_at ASC",
+            )
+            .map_err(map_sql_err)?;
+        let rows = stmt
+            .query_map(params![project_id.as_str()], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, u32>(5)?,
+                    r.get::<_, u32>(6)?,
+                    r.get::<_, String>(7)?,
+                    r.get::<_, String>(8)?,
+                ))
+            })
+            .map_err(map_sql_err)?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id_s, proj_s, plan_s, role_s, status_s, revision, policy_revision, c_at, u_at) =
+                row.map_err(map_sql_err)?;
+            let status: RunStatus = serde_json::from_value(serde_json::Value::String(status_s))
+                .map_err(|e| HarnessError::Validation(format!("invalid run status: {e}")))?;
+            out.push(RunRecord {
+                id: RunId::new(id_s)?,
+                project_id: ProjectId::new(proj_s)?,
+                plan_id: plan_s.map(PlanId::new).transpose()?,
+                role: role_s.parse()?,
+                status,
+                revision,
+                policy_revision,
+                created_at: parse_dt(&c_at)?,
+                updated_at: parse_dt(&u_at)?,
+            });
+        }
+        Ok(out)
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn parse_outbox_row(
+    row: (
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        u32,
+        u32,
+        Option<String>,
+        String,
+        String,
+    ),
+) -> Result<OutboxOperationRecord> {
+    let (id_s, proj_s, plan_s, tkt_s, kind, status_s, rev, attempts, last_error, payload_s, u_at) =
+        row;
+    let status = OutboxStatus::parse(&status_s)
+        .ok_or_else(|| HarnessError::Validation(format!("invalid outbox status '{status_s}'")))?;
+    let payload: serde_json::Value = serde_json::from_str(&payload_s)
+        .map_err(|e| HarnessError::Validation(format!("corrupt outbox payload json: {e}")))?;
+    Ok(OutboxOperationRecord {
+        id: OperationId::new(id_s)?,
+        project_id: ProjectId::new(proj_s)?,
+        plan_id: PlanId::new(plan_s)?,
+        ticket_id: TicketId::new(tkt_s)?,
+        kind,
+        status,
+        revision: rev,
+        attempts,
+        last_error,
+        payload,
+        updated_at: parse_dt(&u_at)?,
+    })
 }

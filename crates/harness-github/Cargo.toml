@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 chrono.workspace = true
 harness-core.workspace = true
+harness-store.workspace = true
 hex.workspace = true
 reqwest.workspace = true
 serde.workspace = true

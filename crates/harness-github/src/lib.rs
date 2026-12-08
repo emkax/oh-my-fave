@@ -2,6 +2,7 @@
 
 pub mod client;
 pub mod mock;
+pub mod sync;
 
 pub use client::{
     GitHubClient, GitHubConfig, GitHubHttpResponse, GitHubToken, GitHubTransport, HttpMethod,
@@ -11,3 +12,7 @@ pub use client::{
     translate_labels, validate_endpoint_url,
 };
 pub use mock::{MockGitHubAdapter, MockGitHubBehavior, MockIssueRecord};
+pub use sync::{
+    DraftPrSummary, GitHubOutboxPublisher, SyncPolicyConfig, SyncTicketOutcome,
+    deterministic_op_id, make_sync_approval_digest,
+};

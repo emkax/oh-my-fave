@@ -1,12 +1,15 @@
 //! PM intake/generation, DAG scheduler, specialist execution, QA verification, and recovery.
 
+pub mod god_mode;
 pub mod intake;
 pub mod integration;
 pub mod plan;
 pub mod pm;
+pub mod scheduler;
 pub mod specialists;
 pub mod verification;
 
+pub use god_mode::{GodModeCoordinator, GodModeDecision, GodModeProposal};
 pub use intake::{
     DEFAULT_MAX_INTAKE_FILE_BYTES, IntakeFileDisposition, IntakeFileRecord, IntakeInventoryPreview,
     IntakeSourceKind, init_to_create_workspace, inspect_to_create, planned_pm_output_filenames,
@@ -24,6 +27,7 @@ pub use pm::{
     RenderedPlanArtifacts, generate_validated_pm_payload, parse_and_validate_pm_payload,
     render_pm_artifacts,
 };
+pub use scheduler::{DEFAULT_MAX_CONCURRENCY, DagScheduler, ReadyBatch};
 pub use specialists::{
     BackendRunner, FrontendEvidence, FrontendRunner, RoleAgentExecutor, ScreenshotEvidenceClaim,
     SpecialistContext, SpecialistProposal, SpecialistRunOutcome, SpecialistToolkit,

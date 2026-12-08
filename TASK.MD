@@ -161,7 +161,7 @@ flowchart TD
 
 ## 8. M5 — God Mode, workflow and operator experience
 
-### [ ] H-024 — DAG scheduler and bounded God Mode (P0)
+### [x] H-024 — DAG scheduler and bounded God Mode (P0)
 - Dependencies: H-017, H-020–023. Requirements: R-03, R-08, R-09.
 - Implement deterministic readiness, dependency/contract gates, priorities, concurrency/lease checks, role dispatch and cancellation. Give God Mode typed inspect/propose/dispatch/report tools; scheduler validates every proposal. Separate supervisor and specialist sessions; no recursive supervisor spawning; effective-role direct actions use short-lived scopes.
 - Acceptance: independent BE/FE execute in parallel only with disjoint scopes and approved contract; QA waits for integration; failed prerequisite blocks children; God Mode cannot override policy; duplicate dispatch prevented.
@@ -243,6 +243,7 @@ flowchart TD
 | H-020 | verified | workflow | `b176818` | `crates/harness-workflow/src/specialists.rs`, `crates/harness-workflow/tests/specialist_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (40 passed incl. 2 backend specialist tests), `cargo build --locked` exit 0 | stub executor used for offline runs (live Pi LLM prompt credential-gated) |
 | H-021 | verified | workflow | `6269319` | `crates/harness-workflow/src/specialists.rs`, `crates/harness-workflow/tests/frontend_specialist_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (42 passed incl. 2 frontend specialist/screenshot/contract tests), `cargo build --locked` exit 0 | stub executor + PNG fixture bytes used for offline runs (live browser/LLM gated) |
 | H-022 | verified | workflow | `921b6f7` | `crates/harness-workflow/src/verification.rs`, `crates/harness-workflow/tests/verification_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (43 passed incl. QA gate/prose-reject/SHA-invalidation test), `cargo build --locked` exit 0 | — |
-| H-023 | verified | workflow | pending-backfill | `crates/harness-workflow/src/integration.rs`, `crates/harness-workflow/tests/integration_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (45 passed incl. staging integration, conflict block & mock draft PR), `cargo build --locked` exit 0 | draft PR tested against mock GitHub transport (live GitHub PR creation credential-gated) |
+| H-023 | verified | workflow | `ab465a5` | `crates/harness-workflow/src/integration.rs`, `crates/harness-workflow/tests/integration_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (45 passed incl. staging integration, conflict block & mock draft PR), `cargo build --locked` exit 0 | draft PR tested against mock GitHub transport (live GitHub PR creation credential-gated) |
+| H-024 | verified | workflow | pending-backfill | `crates/harness-workflow/src/{scheduler,god_mode}.rs`, `crates/harness-workflow/tests/scheduler_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (46 passed incl. parallel BE+FE DAG & God Mode bounds), `cargo build --locked` exit 0 | — |
 
 Add entries when work starts; do not remove failed attempts. Use `in_progress`, `blocked`, `verified` in ledger. Keep checkbox and ledger consistent. A checkbox is verified only after review and passing task-specific acceptance. Maintain `docs/adr/` for architectural decisions and link changes to requirement IDs. If a release gate cannot be run, record reason and mark affected release capability unverified.

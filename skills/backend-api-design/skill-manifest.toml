@@ -1,0 +1,9 @@
+name = "backend-api-design"
+version = "1.0.0"
+provenance = "harness-curated-starter"
+skill_md_sha256 = "88d249a14759b8be1e8bb722e94f9f6fc83f11beb2d098a833ca444bcf5606ce"
+compatible_roles = ["back-end", "god-mode"]
+tags = ["api", "backend", "validation", "contract"]
+required_capabilities = ["write_backend_source"]
+allowed_resource_paths = []
+trusted = true

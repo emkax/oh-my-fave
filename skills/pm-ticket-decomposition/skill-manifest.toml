@@ -1,0 +1,9 @@
+name = "pm-ticket-decomposition"
+version = "1.0.0"
+provenance = "harness-curated-starter"
+skill_md_sha256 = "d1f878623bbe0223dd8d42980aae4809ab59b8f116323b9ecf674cea9c1a470b"
+compatible_roles = ["project-manager", "god-mode"]
+tags = ["tickets", "dag", "traceability", "planning"]
+required_capabilities = ["write_planning_artifacts"]
+allowed_resource_paths = []
+trusted = true

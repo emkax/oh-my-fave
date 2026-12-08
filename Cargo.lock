@@ -533,7 +533,11 @@ version = "0.1.0"
 dependencies = [
  "harness-core",
  "harness-policy",
+ "serde",
+ "serde_json",
  "thiserror",
+ "toml",
+ "uuid",
 ]
 
 [[package]]

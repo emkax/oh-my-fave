@@ -1,0 +1,9 @@
+name = "god-mode-orchestration"
+version = "1.0.0"
+provenance = "harness-curated-starter"
+skill_md_sha256 = "191238de92cb655df05da4efaf90ab837515b53dcd1273409887f3a2f9afa579"
+compatible_roles = ["god-mode"]
+tags = ["orchestration", "dag", "delegation", "supervisor"]
+required_capabilities = ["schedule_delegation", "inspect_catalog"]
+allowed_resource_paths = []
+trusted = true

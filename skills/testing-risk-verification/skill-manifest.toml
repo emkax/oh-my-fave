@@ -1,0 +1,9 @@
+name = "testing-risk-verification"
+version = "1.0.0"
+provenance = "harness-curated-starter"
+skill_md_sha256 = "1e13a24b5c6fb9f94e1ae606e810d1887e8f07fb1985da66a5513013e2759e27"
+compatible_roles = ["testing", "god-mode"]
+tags = ["testing", "qa", "e2e", "verification", "defects"]
+required_capabilities = ["write_test_artifacts", "run_scoped_command"]
+allowed_resource_paths = []
+trusted = true

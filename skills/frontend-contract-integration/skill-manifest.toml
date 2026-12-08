@@ -1,0 +1,9 @@
+name = "frontend-contract-integration"
+version = "1.0.0"
+provenance = "harness-curated-starter"
+skill_md_sha256 = "9dc766d7de87d0d13386efc85cf080d0cb9e877dffd83cd77cb3fcb52ab2db7a"
+compatible_roles = ["front-end", "god-mode"]
+tags = ["frontend", "api-client", "contract"]
+required_capabilities = ["write_frontend_source"]
+allowed_resource_paths = []
+trusted = true

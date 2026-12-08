@@ -1,0 +1,9 @@
+name = "pm-requirements"
+version = "1.0.0"
+provenance = "harness-curated-starter"
+skill_md_sha256 = "d49d0edbda203687860cf398f476c02bec1e5c87a76206757dbb3ead2ee8379c"
+compatible_roles = ["project-manager", "god-mode"]
+tags = ["requirements", "prd", "acceptance-criteria", "discovery"]
+required_capabilities = ["read_planning_inputs", "write_planning_artifacts"]
+allowed_resource_paths = []
+trusted = true

@@ -1,0 +1,9 @@
+name = "backend-migrations-testing"
+version = "1.0.0"
+provenance = "harness-curated-starter"
+skill_md_sha256 = "87e5943c929252c3c0850203b08d0218738de110eb0eab4b8681682c795d5708"
+compatible_roles = ["back-end", "god-mode"]
+tags = ["migrations", "backend", "testing", "handoff"]
+required_capabilities = ["write_backend_source", "run_scoped_command"]
+allowed_resource_paths = []
+trusted = true

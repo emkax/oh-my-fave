@@ -78,7 +78,7 @@ flowchart TD
 - Implement scoped read/write/patch/list and trusted argv command profiles, no shell interpolation; canonical resource scope and OS containment; timeout/output limits and process-tree cancel. Reject unauthorized executable, cwd, arguments, destructive Git and policy file changes.
 - Acceptance: negative tests for traversal, environment injection, shell metacharacters, writes outside ticket, symlink races and forbidden network/host access; correct commands record actual exit status and logs.
 
-### [ ] H-009 — Budgets and audit primitives (P0)
+### [x] H-009 — Budgets and audit primitives (P0)
 - Dependencies: H-005, H-006, H-008. Requirements: R-11, R-12, R-13.
 - Add counters/limits for turns, wall time, tool calls, output, concurrent workers and usage if available, redacted tracing and audit reason codes. Document unknown cost handling and conservative fallback.
 - Acceptance: resource exhaustion cancels/blocks; no silent escalation; fake secrets absent from logs; approval and denial events correlate to run and tool IDs.
@@ -228,6 +228,7 @@ flowchart TD
 | H-005 | verified | rust-core | `4c9b6c4` | `crates/harness-store/migrations/0001_initial.sql`, `crates/harness-store/src/{sqlite,artifacts,models}.rs`, `crates/harness-store/tests/store_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (11 passed), `cargo build --locked` exit 0 | — |
 | H-006 | verified | rust-core | `468329a` | `config/roles/*.toml`, `crates/harness-policy/src/{profiles,engine}.rs`, `crates/harness-policy/tests/policy_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (14 passed), `cargo build --locked` exit 0 | — |
 | H-007 | verified | rust-core | `95c0bba` | `crates/harness-workspace/src/{worktree,isolation}.rs`, `crates/harness-workspace/tests/worktree_isolation.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (16 passed), `cargo build --locked` exit 0 | host Docker daemon stopped (fail-closed `IsolationUnavailable` verified) |
-| H-008 | verified | rust-core | pending-backfill | `crates/harness-workspace/src/broker.rs`, `crates/harness-workspace/tests/broker_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (18 passed), `cargo build --locked` exit 0 | — |
+| H-008 | verified | rust-core | `3e3ddb7` | `crates/harness-workspace/src/broker.rs`, `crates/harness-workspace/tests/broker_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (18 passed), `cargo build --locked` exit 0 | — |
+| H-009 | verified | rust-core | pending-backfill | `crates/harness-policy/src/{budget,redact,audit}.rs`, `crates/harness-policy/tests/budget_audit_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (20 passed), `cargo build --locked` exit 0 | — |
 
 Add entries when work starts; do not remove failed attempts. Use `in_progress`, `blocked`, `verified` in ledger. Keep checkbox and ledger consistent. A checkbox is verified only after review and passing task-specific acceptance. Maintain `docs/adr/` for architectural decisions and link changes to requirement IDs. If a release gate cannot be run, record reason and mark affected release capability unverified.

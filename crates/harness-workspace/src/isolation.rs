@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 pub enum IsolationKind {
     DockerContainer,
     LinuxBubblewrap,
+    MacOsSandboxExec,
+    WindowsNativeHardened,
     Unavailable,
     TestFixtureOnly,
 }
@@ -25,7 +27,9 @@ impl IsolationStatus {
         self.verified
             && matches!(
                 self.kind,
-                IsolationKind::DockerContainer | IsolationKind::LinuxBubblewrap
+                IsolationKind::DockerContainer
+                    | IsolationKind::LinuxBubblewrap
+                    | IsolationKind::MacOsSandboxExec
             )
     }
 }
@@ -75,10 +79,19 @@ impl IsolationProbe {
             };
         }
 
+        #[cfg(target_os = "macos")]
+        if Path::new("/usr/bin/sandbox-exec").is_file() {
+            return IsolationStatus {
+                kind: IsolationKind::MacOsSandboxExec,
+                verified: true,
+                detail: "macOS Seatbelt /usr/bin/sandbox-exec available".into(),
+            };
+        }
+
         IsolationStatus {
             kind: IsolationKind::Unavailable,
             verified: false,
-            detail: "No verified container/sandbox runtime available (Docker daemon not running and Linux bwrap unavailable on host)".into(),
+            detail: "No verified container/sandbox runtime available (Docker daemon not running and Linux bwrap/macOS sandbox-exec unavailable on host)".into(),
         }
     }
 

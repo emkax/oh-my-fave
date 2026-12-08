@@ -1,0 +1,4 @@
+id,title,role,priority,requirement_ids,acceptance_ids,dependencies,write_paths,read_paths
+TKT-001,Implement validated task store endpoints,back-end,P1,REQ-001,AC-001,,server/**,contracts/**
+TKT-002,Implement accessible task list UI state,front-end,P1,REQ-002,AC-002,,web/**,contracts/**
+TKT-003,Verify integrated end-to-end task flow,testing,P0,REQ-003,AC-003,TKT-001;TKT-002,tests/**,contracts/**;server/**;web/**

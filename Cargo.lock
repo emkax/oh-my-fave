@@ -406,9 +406,10 @@ dependencies = [
 name = "harness-github"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "harness-core",
- "harness-policy",
- "harness-store",
+ "serde",
+ "serde_json",
  "thiserror",
 ]
 
@@ -417,7 +418,10 @@ name = "harness-mcp"
 version = "0.1.0"
 dependencies = [
  "harness-core",
- "harness-policy",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
  "thiserror",
 ]
 
@@ -426,8 +430,8 @@ name = "harness-pi"
 version = "0.1.0"
 dependencies = [
  "harness-core",
- "harness-policy",
- "harness-workspace",
+ "serde",
+ "serde_json",
  "thiserror",
 ]
 
@@ -467,8 +471,8 @@ name = "harness-workspace"
 version = "0.1.0"
 dependencies = [
  "harness-core",
- "harness-policy",
  "thiserror",
+ "uuid",
 ]
 
 [[package]]

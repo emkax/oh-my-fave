@@ -41,9 +41,13 @@ pub struct PiPromptResult {
 /// Pinned Pi runtime boundary (implemented by `harness-pi`).
 pub trait PiRuntime: Send + Sync {
     fn start_session(&self, spec: PiSessionSpec) -> BoxFuture<'_, SessionId>;
-    fn send_prompt(&self, session_id: &SessionId, message: &str) -> BoxFuture<'_, PiPromptResult>;
-    fn abort_session(&self, session_id: &SessionId) -> BoxFuture<'_, ()>;
-    fn shutdown_session(&self, session_id: &SessionId) -> BoxFuture<'_, ()>;
+    fn send_prompt<'a>(
+        &'a self,
+        session_id: &'a SessionId,
+        message: &'a str,
+    ) -> BoxFuture<'a, PiPromptResult>;
+    fn abort_session<'a>(&'a self, session_id: &'a SessionId) -> BoxFuture<'a, ()>;
+    fn shutdown_session<'a>(&'a self, session_id: &'a SessionId) -> BoxFuture<'a, ()>;
 }
 
 /// Deny-by-default authorization boundary (implemented by `harness-policy`).
@@ -116,12 +120,12 @@ pub struct GitHubSyncReport {
 
 /// GitHub Issues & Projects v2 boundary (implemented by `harness-github`).
 pub trait GitHubAdapter: Send + Sync {
-    fn preview_sync(&self, plan: &PlanRevision) -> BoxFuture<'_, GitHubSyncReport>;
-    fn apply_sync(
-        &self,
-        plan: &PlanRevision,
-        approval: &ApprovalRecord,
-    ) -> BoxFuture<'_, GitHubSyncReport>;
+    fn preview_sync<'a>(&'a self, plan: &'a PlanRevision) -> BoxFuture<'a, GitHubSyncReport>;
+    fn apply_sync<'a>(
+        &'a self,
+        plan: &'a PlanRevision,
+        approval: &'a ApprovalRecord,
+    ) -> BoxFuture<'a, GitHubSyncReport>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

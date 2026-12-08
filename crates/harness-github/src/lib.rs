@@ -1,5 +1,5 @@
 //! GitHub Issues & Projects v2 adapter, dry-run previews, and durable outbox reconciliation.
 
-pub fn crate_name() -> &'static str {
-    "harness-github"
-}
+pub mod mock;
+
+pub use mock::{MockGitHubAdapter, MockGitHubBehavior, MockIssueRecord};

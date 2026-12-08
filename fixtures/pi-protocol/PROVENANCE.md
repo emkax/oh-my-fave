@@ -12,4 +12,6 @@ This directory separates **real captured outputs** from the pinned `@earendil-wo
 
 ## Synthetic Mock Fixtures
 
-- Any streaming prompt/turn/retry/compaction fixtures added for `fake_pi` in H-004+ are **synthetic test fixtures** derived from `docs/rpc.md` and `dist/modes/rpc/rpc-types.d.ts` of `@earendil-works/pi-coding-agent@0.85.1`. They MUST NOT be labeled as live LLM captures.
+- `synthetic-mock-0.85.1.jsonl`:
+  - **Source:** Synthetic deterministic event stream modeled after `docs/rpc.md` and `dist/modes/rpc/rpc-types.d.ts` of `@earendil-works/pi-coding-agent@0.85.1`, emitted by `fake_pi` for offline tests.
+  - **Important:** Do NOT label `synthetic-mock-0.85.1.jsonl` or `fake_pi` outputs as live LLM captures.

@@ -1,0 +1,11 @@
+{"id":"req-prompt","type":"response","command":"prompt","success":true}
+{"type":"agent_start"}
+{"type":"turn_start"}
+{"type":"message_start","message":{"role":"assistant","content":[],"timestamp":1733640000000}}
+{"type":"message_update","usage":{"input":120,"output":4,"cacheRead":0,"cacheWrite":0,"totalTokens":124,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"assistantMessageEvent":{"type":"text_start","contentIndex":0}}
+{"type":"message_update","usage":{"input":120,"output":12,"cacheRead":0,"cacheWrite":0,"totalTokens":132,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"Implemented scoped changes."}}
+{"type":"message_update","usage":{"input":120,"output":12,"cacheRead":0,"cacheWrite":0,"totalTokens":132,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"assistantMessageEvent":{"type":"text_end","contentIndex":0,"content":"Implemented scoped changes."}}
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Implemented scoped changes."}],"stopReason":"stop","timestamp":1733640001000}}
+{"type":"turn_end","message":{"role":"assistant","content":[{"type":"text","text":"Implemented scoped changes."}],"stopReason":"stop","timestamp":1733640001000},"toolResults":[]}
+{"type":"agent_end","messages":[{"role":"assistant","content":[{"type":"text","text":"Implemented scoped changes."}],"stopReason":"stop","timestamp":1733640001000}],"willRetry":false}
+{"type":"agent_settled"}

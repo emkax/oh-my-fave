@@ -1,0 +1,29 @@
+openapi: 3.0.3
+info:
+  title: Demo Task Tracker API
+  version: 1.0.0
+paths:
+  /tasks:
+    get:
+      summary: List tasks
+      responses:
+        "200":
+          description: Task list
+    post:
+      summary: Create task
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title:
+                  type: string
+                  minLength: 1
+      responses:
+        "201":
+          description: Created task
+        "400":
+          description: Validation error

@@ -5,10 +5,14 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[[bin]]
+name = "fake_pi"
+path = "src/bin/fake_pi.rs"
+
 [dependencies]
 harness-core.workspace = true
-harness-policy.workspace = true
-harness-workspace.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 
 [lints]

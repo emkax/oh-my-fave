@@ -85,7 +85,7 @@ flowchart TD
 
 ## 5. M2 — Pi-based specialized agents and tool/skill routing
 
-### [ ] H-010 — Rust Pi RPC adapter (P0)
+### [x] H-010 — Rust Pi RPC adapter (P0)
 - Dependencies: H-001, H-004, H-007, H-009. Requirements: R-02.
 - Implement async child lifecycle, LF framing, request ID mapping, event channel, bounded queues, stderr drain, prompt/settle handling, cancel, crash/timeout, cleanup and session refs. Implement version check and error translation. Test fake process and real non-secret handshake.
 - Acceptance: out-of-order responses correlate; accepted prompt not marked done; queued/handled events correct; Unicode and malformed lines handled; no process leakage; real runtime handshake verified.
@@ -229,6 +229,7 @@ flowchart TD
 | H-006 | verified | rust-core | `468329a` | `config/roles/*.toml`, `crates/harness-policy/src/{profiles,engine}.rs`, `crates/harness-policy/tests/policy_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (14 passed), `cargo build --locked` exit 0 | — |
 | H-007 | verified | rust-core | `95c0bba` | `crates/harness-workspace/src/{worktree,isolation}.rs`, `crates/harness-workspace/tests/worktree_isolation.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (16 passed), `cargo build --locked` exit 0 | host Docker daemon stopped (fail-closed `IsolationUnavailable` verified) |
 | H-008 | verified | rust-core | `3e3ddb7` | `crates/harness-workspace/src/broker.rs`, `crates/harness-workspace/tests/broker_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (18 passed), `cargo build --locked` exit 0 | — |
-| H-009 | verified | rust-core | pending-backfill | `crates/harness-policy/src/{budget,redact,audit}.rs`, `crates/harness-policy/tests/budget_audit_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (20 passed), `cargo build --locked` exit 0 | — |
+| H-009 | verified | rust-core | `e5c8023` | `crates/harness-policy/src/{budget,redact,audit}.rs`, `crates/harness-policy/tests/budget_audit_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (20 passed), `cargo build --locked` exit 0 | — |
+| H-010 | verified | pi-integration | pending-backfill | `crates/harness-pi/src/rpc.rs`, `crates/harness-pi/tests/rpc_adapter.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (22 passed incl. live Pi `0.85.1` `get_state`/`get_commands`/exit 0 + 6 `fake_pi` scenarios), `cargo build --locked` exit 0 | live LLM prompt gated on provider credentials |
 
 Add entries when work starts; do not remove failed attempts. Use `in_progress`, `blocked`, `verified` in ledger. Keep checkbox and ledger consistent. A checkbox is verified only after review and passing task-specific acceptance. Maintain `docs/adr/` for architectural decisions and link changes to requirement IDs. If a release gate cannot be run, record reason and mark affected release capability unverified.

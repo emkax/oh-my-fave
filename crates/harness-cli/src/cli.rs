@@ -16,9 +16,9 @@ use harness_policy::{CostEstimate, CustomRoleSpec, DefaultPolicyEngine, Redactor
 use harness_store::{ProjectRecord, RunRecord, SqliteStore};
 use harness_workflow::{
     DEFAULT_MAX_INTAKE_FILE_BYTES, DeterministicFixturePmGenerator, ExecutionMode, RunReport,
-    RunReportParams, approve_plan_revision, generate_validated_pm_payload,
-    init_to_create_workspace, inspect_to_create, reconcile_after_crash, render_pm_artifacts,
-    store_validated_draft_plan,
+    RunReportParams, TemplateRegistry, approve_plan_revision, generate_validated_pm_payload,
+    init_to_create_workspace, inspect_to_create, instantiate_plan_from_template,
+    reconcile_after_crash, render_pm_artifacts, store_validated_draft_plan,
 };
 use harness_workspace::IsolationProbe;
 use serde_json::{Value, json};
@@ -129,6 +129,28 @@ enum Commands {
         smoke_render: bool,
         #[arg(long)]
         role: Option<String>,
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+    },
+    /// List, inspect, or instantiate validated workflow DAG templates
+    Templates {
+        #[command(subcommand)]
+        sub: TemplatesCmd,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum TemplatesCmd {
+    List,
+    Inspect {
+        id: String,
+    },
+    Instantiate {
+        id: String,
+        #[arg(long)]
+        title: String,
+        #[arg(long, default_value = "plan-template")]
+        plan_id: String,
         #[arg(long, default_value = ".")]
         dir: PathBuf,
     },
@@ -631,6 +653,67 @@ fn run_cli(cli: &Cli) -> Result<()> {
             }
         },
         Some(Commands::Plan(args)) => handle_plan_cmd(cli, args),
+        Some(Commands::Templates { sub }) => {
+            let reg = TemplateRegistry::load_embedded_defaults()?;
+            match sub {
+                TemplatesCmd::List => {
+                    let list: Vec<_> = reg.list();
+                    let val = serde_json::to_value(&list)
+                        .map_err(|e| HarnessError::Validation(e.to_string()))?;
+                    let mut human = String::from("Workflow Templates:\n");
+                    for t in &list {
+                        human.push_str(&format!(
+                            "- {} ({}): {} stages, max_concurrency={}\n",
+                            t.id,
+                            t.name,
+                            t.stages.len(),
+                            t.max_concurrency
+                        ));
+                    }
+                    emit_output(cli.json, &val, human.trim_end());
+                }
+                TemplatesCmd::Inspect { id } => {
+                    let tpl = reg.get(id)?;
+                    let val = serde_json::to_value(tpl)
+                        .map_err(|e| HarnessError::Validation(e.to_string()))?;
+                    let human = serde_json::to_string_pretty(tpl).unwrap_or_default();
+                    emit_output(cli.json, &val, &human);
+                }
+                TemplatesCmd::Instantiate {
+                    id,
+                    title,
+                    plan_id,
+                    dir,
+                } => {
+                    let tpl = reg.get(id)?;
+                    let (store, proj) = open_store(cli)?;
+                    ensure_project(&store, &proj, dir)?;
+                    let pid = PlanId::new(plan_id)?;
+                    let policy = DefaultPolicyEngine::with_defaults()?;
+                    let plan = instantiate_plan_from_template(tpl, &proj, &pid, title, &policy)?;
+                    store_validated_draft_plan(&store, &policy, &plan)?;
+                    let val = json!({
+                        "ok": true,
+                        "template": tpl.id,
+                        "plan_id": plan.plan_id,
+                        "digest": plan.digest,
+                        "tickets": plan.tickets.len(),
+                    });
+                    emit_output(
+                        cli.json,
+                        &val,
+                        &format!(
+                            "Instantiated template '{}' -> draft plan '{}' (digest {}, {} tickets)",
+                            tpl.id,
+                            plan.plan_id,
+                            plan.digest,
+                            plan.tickets.len()
+                        ),
+                    );
+                }
+            }
+            Ok(())
+        }
         Some(Commands::Github { sub }) => handle_github_cmd(cli, sub),
         Some(Commands::Run {
             role,

@@ -1,0 +1,35 @@
+schema_version = 1
+id = "refactor"
+name = "Structural Refactor with Security & QA Gates"
+description = "Behavior-preserving refactor audited by Security and verified by independent Testing."
+max_concurrency = 2
+
+[[stages]]
+id = "refactor-impl"
+title = "Refactor Module Boundaries"
+role = "back-end"
+priority = "P1"
+depends_on = []
+write_paths = ["server/**"]
+read_paths = ["contracts/**"]
+deliverables = ["Refactored implementation with zero behavior regressions"]
+
+[[stages]]
+id = "sec-audit"
+title = "Security & Confinement Audit"
+role = "security"
+priority = "P1"
+depends_on = ["refactor-impl"]
+write_paths = ["reports/security/**"]
+read_paths = ["server/**"]
+deliverables = ["Security audit check confirming policy/path boundaries remain intact"]
+
+[[stages]]
+id = "qa-verify"
+title = "Independent Regression & Contract Gate"
+role = "testing"
+priority = "P0"
+depends_on = ["refactor-impl", "sec-audit"]
+write_paths = ["tests/**"]
+read_paths = ["server/**", "reports/security/**"]
+deliverables = ["Full regression gate evidence"]

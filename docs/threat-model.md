@@ -26,6 +26,8 @@ Authoritative identity, capability enforcement, filesystem confinement, command 
 | Cross-project data leak & secret exposure | SQLite queries/artifacts check `project_id`; `Redactor` scrubs `ghp_`, `sk-`, `Bearer ` patterns on export & logs | `store_tests.rs`, `budget_audit_tests.rs`, `report_tests.rs` |
 | Cross-tenant token theft / replay / ACL bypass | `TenantManager` stores SHA-256 hashed tokens only; `TenantScopedStore` enforces `project_tenants` ACL fail-closed & immediate revocation | `multitenant_tests.rs` |
 | Forged GitHub webhooks & silent remote overwrites | Constant-time RFC 2104 HMAC-SHA256 `verify_github_signature`; SQLite replay deduplication; human edits transition outbox to `Conflict` | `webhook_tests.rs` |
+| Custom role escalation / DevOps auto-deploy / unverified Windows fallback | Custom roles must narrow parent + pass allow/deny tests; `DeployProduction` globally denied; `WindowsNativeHardened` reports `verified=false` | `custom_roles_tests.rs`, `extra_roles_tests.rs`, `platform_isolation_tests.rs` |
+| External doc write without approval or SSRF / macro-infected Office/PDF intake | `DocumentDesignConnector` enforces `validate_egress_url`, redaction & digest-bound approvals; `documents.rs` blocks VBA/macros/XXE/JS | `connector_tests.rs`, `documents_tests.rs` |
 
 ## 3. Residual Risks & Environment Limits
 

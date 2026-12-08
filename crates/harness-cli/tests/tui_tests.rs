@@ -153,4 +153,35 @@ expected_allow = false
             .join("custom-api-check/skill-manifest.toml")
             .is_file()
     );
+
+    let tpl_list = Command::new(bin)
+        .args(["--json", "templates", "list"])
+        .output()
+        .unwrap();
+    assert!(tpl_list.status.success());
+    let tpl_arr: serde_json::Value = serde_json::from_slice(&tpl_list.stdout).unwrap();
+    assert_eq!(tpl_arr.as_array().unwrap().len(), 3);
+
+    let tpl_inst = Command::new(bin)
+        .args([
+            "--json",
+            "--state-dir",
+            &tmp.0.join("state").to_string_lossy(),
+            "templates",
+            "instantiate",
+            "feature",
+            "--title",
+            "Auth Refresh",
+            "--plan-id",
+            "plan-tpl-cli",
+            "--dir",
+            &tmp.0.to_string_lossy(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        tpl_inst.status.success(),
+        "templates instantiate failed: {}",
+        String::from_utf8_lossy(&tpl_inst.stderr)
+    );
 }

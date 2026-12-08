@@ -1,0 +1,45 @@
+schema_version = 1
+id = "feature"
+name = "Full-Stack Feature Delivery"
+description = "Parallel Back-End + Front-End implementation against contracts followed by independent Testing verification and Reviewer diff audit."
+max_concurrency = 2
+
+[[stages]]
+id = "be-impl"
+title = "Back-End API & Storage"
+role = "back-end"
+priority = "P1"
+depends_on = []
+write_paths = ["server/**"]
+read_paths = ["contracts/**"]
+deliverables = ["Scoped backend implementation and unit tests"]
+
+[[stages]]
+id = "fe-impl"
+title = "Front-End UI Integration"
+role = "front-end"
+priority = "P1"
+depends_on = []
+write_paths = ["frontend/**"]
+read_paths = ["contracts/**"]
+deliverables = ["Scoped UI implementation and state tests"]
+
+[[stages]]
+id = "qa-verify"
+title = "Independent QA Verification Gate"
+role = "testing"
+priority = "P0"
+depends_on = ["be-impl", "fe-impl"]
+write_paths = ["tests/**"]
+read_paths = ["server/**", "frontend/**", "contracts/**"]
+deliverables = ["Integration/E2E verification report on integrated SHA"]
+
+[[stages]]
+id = "code-review"
+title = "Read-Only Reviewer Sign-off"
+role = "reviewer"
+priority = "P1"
+depends_on = ["qa-verify"]
+write_paths = ["reports/reviews/**"]
+read_paths = ["server/**", "frontend/**", "tests/**"]
+deliverables = ["Structured review summary in reports/reviews/"]

@@ -10,6 +10,7 @@ pub mod recovery;
 pub mod report;
 pub mod scheduler;
 pub mod specialists;
+pub mod templates;
 pub mod verification;
 
 pub use documents::{
@@ -47,6 +48,10 @@ pub use specialists::{
     BackendRunner, FrontendEvidence, FrontendRunner, RoleAgentExecutor, ScreenshotEvidenceClaim,
     SpecialistContext, SpecialistProposal, SpecialistRunOutcome, SpecialistToolkit,
     UiStateChecklist,
+};
+pub use templates::{
+    MAX_TEMPLATE_CONCURRENCY, TemplateRegistry, TemplateStage, WorkflowTemplate,
+    instantiate_plan_from_template,
 };
 pub use verification::{
     AcceptanceVerificationRecord, GateVerdict, TestingRunner, TrustedVerificationConfig,

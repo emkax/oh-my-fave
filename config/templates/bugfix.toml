@@ -1,0 +1,25 @@
+schema_version = 1
+id = "bugfix"
+name = "Scoped Bugfix & Regression Verification"
+description = "Targeted bugfix implementation followed by mandatory independent regression testing."
+max_concurrency = 2
+
+[[stages]]
+id = "fix-impl"
+title = "Reproduce & Fix Defect"
+role = "back-end"
+priority = "P0"
+depends_on = []
+write_paths = ["server/**"]
+read_paths = ["tests/**", "contracts/**"]
+deliverables = ["Minimal root-cause fix and targeted regression unit test"]
+
+[[stages]]
+id = "qa-regression"
+title = "Independent Regression Gate"
+role = "testing"
+priority = "P0"
+depends_on = ["fix-impl"]
+write_paths = ["tests/**"]
+read_paths = ["server/**"]
+deliverables = ["Verified regression test pass on head SHA"]

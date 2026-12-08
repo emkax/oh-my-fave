@@ -1,0 +1,10 @@
+{
+  "name": "harness-pi-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Thin scoped Pi extension bridging Pi 0.85.1 RPC sessions to the Rust harness gateway",
+  "engines": {
+    "node": ">=22.19.0"
+  }
+}

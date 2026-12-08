@@ -585,7 +585,10 @@ dependencies = [
 name = "harness-pi"
 version = "0.1.0"
 dependencies = [
+ "harness-context",
  "harness-core",
+ "harness-mcp",
+ "harness-policy",
  "serde",
  "serde_json",
  "thiserror",

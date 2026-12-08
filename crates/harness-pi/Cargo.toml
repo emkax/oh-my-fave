@@ -10,7 +10,10 @@ name = "fake_pi"
 path = "src/bin/fake_pi.rs"
 
 [dependencies]
+harness-context.workspace = true
 harness-core.workspace = true
+harness-mcp.workspace = true
+harness-policy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

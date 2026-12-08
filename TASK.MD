@@ -176,7 +176,7 @@ flowchart TD
 - Implement commands described in REQUIREMENTS §11, interactive role picker, tool/skill/permission preview, PM artifacts and approval UI, streamed agent status, blocked reasons, run resume/cancel, JSON output and noninteractive exit codes. Implement `doctor` to surface Pi, isolation, GitHub and model readiness without exposing secrets.
 - Acceptance: standalone PM/BE/FE/testing plus God Mode selectable; noninteractive cannot self-approve; dry-run and actual state clearly differentiated; cancellation works.
 
-### [ ] H-027 — Run reports and traceability (P1)
+### [x] H-027 — Run reports and traceability (P1)
 - Dependencies: H-022, H-024–026. Requirements: R-05, R-13, R-14.
 - Build report rendering: requirement -> AC -> ticket -> commit -> test -> issue/PR, policy decisions, usage/time, unresolved issues and next action. Redacted JSON and Markdown reports and audit export.
 - Acceptance: every gate has exact evidence ref; unavailable cost marked unknown; report differentiates local/mock/live and done/review-ready; no leaked secrets.
@@ -246,6 +246,7 @@ flowchart TD
 | H-023 | verified | workflow | `ab465a5` | `crates/harness-workflow/src/integration.rs`, `crates/harness-workflow/tests/integration_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (45 passed incl. staging integration, conflict block & mock draft PR), `cargo build --locked` exit 0 | draft PR tested against mock GitHub transport (live GitHub PR creation credential-gated) |
 | H-024 | verified | workflow | `bd59a03` | `crates/harness-workflow/src/{scheduler,god_mode}.rs`, `crates/harness-workflow/tests/scheduler_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (46 passed incl. parallel BE+FE DAG & God Mode bounds), `cargo build --locked` exit 0 | — |
 | H-025 | verified | workflow | `f64f274` | `crates/harness-workflow/src/recovery.rs`, `crates/harness-workflow/tests/recovery_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (47 passed incl. bounded repair cap & crash state reconciliation), `cargo build --locked` exit 0 | — |
-| H-026 | verified | cli | pending-backfill | `crates/harness-cli/src/main.rs`, `crates/harness-cli/tests/cli_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (48 passed incl. compiled binary tests), `cargo build --locked` exit 0 | non-TTY interactive fallback tested; live Pi/GitHub execution credential-gated |
+| H-026 | verified | cli | `4f761db` | `crates/harness-cli/src/main.rs`, `crates/harness-cli/tests/cli_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (48 passed incl. compiled binary tests), `cargo build --locked` exit 0 | non-TTY interactive fallback tested; live Pi/GitHub execution credential-gated |
+| H-027 | verified | workflow | pending-backfill | `crates/harness-workflow/src/report.rs`, `crates/harness-workflow/tests/report_tests.rs`, `crates/harness-cli/src/main.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (49 passed incl. redacted REQ->AC->Gate->GitHub traceability), `cargo build --locked` exit 0 | — |
 
 Add entries when work starts; do not remove failed attempts. Use `in_progress`, `blocked`, `verified` in ledger. Keep checkbox and ledger consistent. A checkbox is verified only after review and passing task-specific acceptance. Maintain `docs/adr/` for architectural decisions and link changes to requirement IDs. If a release gate cannot be run, record reason and mark affected release capability unverified.

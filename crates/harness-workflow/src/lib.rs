@@ -6,6 +6,7 @@ pub mod integration;
 pub mod plan;
 pub mod pm;
 pub mod recovery;
+pub mod report;
 pub mod scheduler;
 pub mod specialists;
 pub mod verification;
@@ -31,6 +32,10 @@ pub use pm::{
 pub use recovery::{
     CrashRecoveryReport, MAX_REPAIR_ATTEMPTS, RepairDecision, RepairLoopTracker,
     reconcile_after_crash, validate_resume_approval,
+};
+pub use report::{
+    CompletionLabel, ExecutionMode, GateEvidenceSummary, PolicySummary, RunReport, RunReportParams,
+    TraceabilityEntry,
 };
 pub use scheduler::{DEFAULT_MAX_CONCURRENCY, DagScheduler, ReadyBatch};
 pub use specialists::{

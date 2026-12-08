@@ -12,12 +12,13 @@ use harness_core::{
 use harness_github::MockGitHubAdapter;
 use harness_mcp::McpRegistry;
 use harness_pi::PINNED_PI_VERSION;
-use harness_policy::{DefaultPolicyEngine, Redactor, RoleProfile};
+use harness_policy::{CostEstimate, DefaultPolicyEngine, Redactor, RoleProfile};
 use harness_store::{ProjectRecord, RunRecord, SqliteStore};
 use harness_workflow::{
-    DEFAULT_MAX_INTAKE_FILE_BYTES, DeterministicFixturePmGenerator, approve_plan_revision,
-    generate_validated_pm_payload, init_to_create_workspace, inspect_to_create,
-    reconcile_after_crash, render_pm_artifacts, store_validated_draft_plan,
+    DEFAULT_MAX_INTAKE_FILE_BYTES, DeterministicFixturePmGenerator, ExecutionMode, RunReport,
+    RunReportParams, approve_plan_revision, generate_validated_pm_payload,
+    init_to_create_workspace, inspect_to_create, reconcile_after_crash, render_pm_artifacts,
+    store_validated_draft_plan,
 };
 use harness_workspace::IsolationProbe;
 use serde_json::{Value, json};
@@ -967,33 +968,30 @@ fn handle_report_cmd(
     let (store, proj) = open_store(cli)?;
     let rid = RunId::new(run_id)?;
     let run = store.get_run(&proj, &rid)?;
-    let tickets = store.list_tickets(&proj)?;
-    let mappings = store.list_github_mappings(&proj)?;
-    let events = store.list_tool_events(&proj, &rid)?;
+    let plan = run
+        .plan_id
+        .as_ref()
+        .and_then(|pid| store.get_plan_revision(&proj, pid, 1).ok());
+    let commits = std::collections::BTreeMap::new();
+    let report = RunReport::build_from_store(RunReportParams {
+        store: &store,
+        project_id: &proj,
+        run_id: &rid,
+        plan: plan.as_ref(),
+        review_package: None,
+        commit_by_ticket: &commits,
+        execution_mode: ExecutionMode::OfflineMock,
+        cost: CostEstimate::Unknown {
+            reason: "offline/mock execution".into(),
+        },
+        extra_unresolved: vec![],
+    })?;
     let redactor = Redactor::new();
 
-    let report_json = json!({
-        "run": run,
-        "execution_mode": "offline-mock",
-        "cost_estimate": "unknown",
-        "ticket_count": tickets.len(),
-        "github_mappings": mappings,
-        "tool_events": events.len(),
-    });
+    let json_text = report.render_json_redacted(&redactor)?;
     let body = match format {
-        ReportFormat::Json => redactor.redact_str(
-            &serde_json::to_string_pretty(&report_json).unwrap_or_default(),
-        ),
-        ReportFormat::Md => redactor.redact_str(&format!(
-            "# Run Report: {}\n\n- **Project**: `{}`\n- **Role**: `{}`\n- **Status**: `{:?}`\n- **Mode**: `offline-mock`\n- **Cost Estimate**: `unknown`\n- **Tickets**: {}\n- **GitHub Mappings**: {}\n- **Audit Events**: {}\n",
-            run.id,
-            run.project_id,
-            run.role,
-            run.status,
-            tickets.len(),
-            mappings.len(),
-            events.len()
-        )),
+        ReportFormat::Json => json_text.clone(),
+        ReportFormat::Md => report.render_markdown_redacted(&redactor),
     };
 
     if let Some(path) = out_path {
@@ -1006,10 +1004,7 @@ fn handle_report_cmd(
     }
 
     if cli.json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&report_json).unwrap_or_default()
-        );
+        println!("{json_text}");
     } else {
         println!("{body}");
     }

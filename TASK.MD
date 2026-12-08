@@ -1,0 +1,226 @@
+# Software House Harness — Implementation Backlog
+
+> All tasks are initially pending. This is the backlog for building the harness, not the tickets the finished harness will generate for customer projects. REQUIREMENTS.MD is normative; AGENTS.MD governs development. Do not mark anything complete without evidence.
+
+## 1. Execution rules
+
+- P0 = release-blocking foundation/safety; P1 = required product workflow; P2 = optimization/hardening; P3 = optional after MVP. P0–P2 below are MVP unless explicitly marked optional.
+- Statuses: `[ ]` pending, `[x]` verified. For active/blocked work use the ledger below; do not invent completed evidence. One task owner; dependencies must be verified before claiming readiness. Parallelize only disjoint scopes with agreed contracts.
+- Each task is a reviewable vertical slice. Add tests in the same change, record actual commands/exit codes/commit and limitations. If a requirement is ambiguous, add an ADR/decision entry; do not quietly change the requirement.
+- Start with H-001 through H-004. A fake Pi subprocess is a test double, not a replacement for Pi. Never integrate real credentials or production repos in default CI.
+
+## 2. Dependency map and milestones
+
+```mermaid
+flowchart TD
+ A[M0: validate Pi + scaffold] --> B[M1: policy + state + isolation]
+ B --> C[M2: MCP + skills + Pi roles]
+ B --> D[M3: planning + tickets + GitHub]
+ C --> E[M4: specialist execution + QA]
+ D --> E
+ E --> F[M5: God Mode + recovery + UI]
+ F --> G[M6: end-to-end + benchmark + release]
+ G --> H[Optional enhancements]
+```
+
+| Milestone | Exit gate | Tasks |
+|---|---|---|
+| M0 | Pinned Pi contract, runnable Rust skeleton | H-001–004 |
+| M1 | Durable state and enforced capability/workspace boundaries | H-005–009 |
+| M2 | Real Pi integration and filtered loadouts | H-010–014 |
+| M3 | PM artifacts, approved ticket graph, safe GitHub sync | H-015–019 |
+| M4 | Backend/frontend execution and independent QA | H-020–023 |
+| M5 | God Mode, resume, approvals and usable CLI | H-024–027 |
+| M6 | Release evidence, adversarial tests and measured optimization | H-028–031 |
+
+## 3. M0 — Technical foundation
+
+### [ ] H-001 — Upstream Pi compatibility spike (P0)
+- Dependencies: none. Owner: runtime specialist. Requirements: R-01, R-02.
+- Inspect existing repo, upstream Pi docs and installed CLI/SDK types. Select supported stable version, verify license and package identity, installation, auth setup, startup flags, resource discovery isolation, active tools and MCP exposure. Capture real RPC handshake, command/error/event fixtures, settled semantics, session path behavior and clean shutdown. Compare RPC vs a minimal TS bridge; choose RPC unless a concrete limitation requires bridge.
+- Deliver: `docs/adr/0001-pi-integration.md`, pinned runtime manifest/setup script, sanitized protocol fixtures, capability table and blockers.
+- Acceptance: exact version reproducible; real `get_state` and process shutdown captured; live prompt if credentials available, otherwise explicitly unverified. Show how to suppress ambient extensions/MCP/tools or block execution pending solution. No invented protocol flags or event names.
+
+### [ ] H-002 — Cargo workspace and CI (P0)
+- Dependencies: H-001 (pin decisions); may scaffold independently. Requirements: R-01, R-15.
+- Create Rust workspace, toolchain/MSRV, minimal dependencies and dependency direction. Implement `harness --help`, version, common typed errors and structured tracing. CI for format, clippy, tests, locked build, dependency audit; document tool availability. Commit lockfiles and `.gitignore` for secrets/runtime state.
+- Acceptance: clean checkout builds and runs CLI; CI uses no credentials; no empty microservice scaffolding or unrelated UI.
+
+### [ ] H-003 — Domain contracts and schemas (P0)
+- Dependencies: H-002. Requirements: R-03, R-05, R-08, R-13.
+- Implement typed Role, ProjectId, TicketId, RunId, ArtifactRef, Capability, Ticket, PlanRevision, Approval, Handoff, VerificationResult, lifecycle states and events. JSON Schema with schema_version, serialization round trips, validation errors. Define interfaces for PiRuntime, PolicyEngine, ToolBroker, ArtifactStore, GitHubAdapter and VerificationRunner.
+- Acceptance: reject invalid roles, IDs, references and transitions; schema examples validate; backward-compatible unknown noncritical fields documented; core has no IO dependencies.
+
+### [ ] H-004 — Deterministic fixtures and adapter test kit (P0)
+- Dependencies: H-002, H-003. Requirements: R-15.
+- Build fake Pi subprocess emitting pinned JSONL records including delayed/reordered responses, malformed input, errors and cancellation. Create local Git fixture app with backend and frontend path scopes, test command profiles, fake GitHub and MCP adapter contracts, plus realistic PM example brief/CSV. Include failure and success scenarios.
+- Acceptance: all fixtures run offline deterministically; subprocesses cleaned up; contract fixture provenance identifies mock vs real capture.
+
+## 4. M1 — Durable state and security boundaries
+
+### [ ] H-005 — SQLite store and artifact registry (P0)
+- Dependencies: H-003. Requirements: R-13, R-05.
+- Create migrations and transactional project, run, ticket, dependency, lease, approval, event, outbox, artifact and gate repositories. Add content hashes, project partitioning, revision CAS, ownership checks and state machine validation. Define local state layout, file permissions and retention defaults.
+- Acceptance: migration from empty store; restart restores exact state; concurrent CAS rejects stale updates; cross-project reads denied; artifact integrity checked.
+
+### [ ] H-006 — Capability and approval policy engine (P0)
+- Dependencies: H-003, H-005. Requirements: R-03, R-11.
+- Typed deny-by-default capability intersection and per-call decision; path/resource/command scope; trusted role binding; policy revisions; approvals with canonical digest/expiry/nonce and atomically consumed grants. Define explicit role profiles for all five roles; no global God Mode bypass.
+- Acceptance: direct/indirect requests with forbidden scope denied, expired/replayed/modified approvals rejected, unknown tool denied, no model-generated grant accepted. Unit test role matrix and precedence.
+
+### [ ] H-007 — Git worktrees and isolation backend (P0)
+- Dependencies: H-005, H-006. Requirements: R-09, R-11.
+- Implement per-ticket sanitized branch/worktree, immutable base SHA, scope leases, cleanup/recovery, OS sandbox/container backend and readiness probe. Restrict mounts, environment, process trees and egress. No shared primary checkout, no host secrets, no Docker socket inside sandbox. Distinguish model provider networking from target command networking.
+- Acceptance: path, symlink and hardlink escape cases blocked; disjoint worktrees independent; overlapping write scopes rejected; unsafe backend unavailable means execution blocked. Verify actual isolation, not only config.
+
+### [ ] H-008 — Filesystem and command broker (P0)
+- Dependencies: H-006, H-007. Requirements: R-11, R-12.
+- Implement scoped read/write/patch/list and trusted argv command profiles, no shell interpolation; canonical resource scope and OS containment; timeout/output limits and process-tree cancel. Reject unauthorized executable, cwd, arguments, destructive Git and policy file changes.
+- Acceptance: negative tests for traversal, environment injection, shell metacharacters, writes outside ticket, symlink races and forbidden network/host access; correct commands record actual exit status and logs.
+
+### [ ] H-009 — Budgets and audit primitives (P0)
+- Dependencies: H-005, H-006, H-008. Requirements: R-11, R-12, R-13.
+- Add counters/limits for turns, wall time, tool calls, output, concurrent workers and usage if available, redacted tracing and audit reason codes. Document unknown cost handling and conservative fallback.
+- Acceptance: resource exhaustion cancels/blocks; no silent escalation; fake secrets absent from logs; approval and denial events correlate to run and tool IDs.
+
+## 5. M2 — Pi-based specialized agents and tool/skill routing
+
+### [ ] H-010 — Rust Pi RPC adapter (P0)
+- Dependencies: H-001, H-004, H-007, H-009. Requirements: R-02.
+- Implement async child lifecycle, LF framing, request ID mapping, event channel, bounded queues, stderr drain, prompt/settle handling, cancel, crash/timeout, cleanup and session refs. Implement version check and error translation. Test fake process and real non-secret handshake.
+- Acceptance: out-of-order responses correlate; accepted prompt not marked done; queued/handled events correct; Unicode and malformed lines handled; no process leakage; real runtime handshake verified.
+
+### [ ] H-011 — MCP registry and Rust gateway (P0)
+- Dependencies: H-006, H-008, H-009. Requirements: R-06, R-11.
+- Use pinned rmcp SDK. Implement approved stdio/streamable HTTP configs, server/tool/schema discovery, version/digest tracking, per-session authenticated gateway and policy on each invocation including resources/prompts/indirect calls. Add mock adapters, bounded results, safe redaction, health and rate limits. Block auto-install and direct upstream bypass.
+- Acceptance: two roles see different inventories; unknown/schema-drift calls denied pending review; no unapproved side effects via batch/codemode/discovery; unauthorized resource URI rejected; no secret passed to model.
+
+### [ ] H-012 — Skill registry and context pack builder (P1)
+- Dependencies: H-005, H-006, H-011. Requirements: R-07.
+- Parse vetted SKILL.md and sidecar metadata; validate source/hash/trust, role tags, dependencies, resources and required capabilities. Implement deterministic selection, progressive loading, context/description budgets, compaction-safe refs, artifact provenance. Provide curated starter skills for all roles (original concise content, no unreviewed downloaded packages).
+- Acceptance: disallowed skills/paths inaccessible; relevant role skills selected; budget cap reports omissions; malicious skill cannot expand capability; God Mode sees full approved catalog without loading all bodies.
+
+### [ ] H-013 — Role session factory and guarded Pi loadouts (P0)
+- Dependencies: H-010, H-011, H-012. Requirements: R-02, R-03, R-06, R-07.
+- Bind actual session identity to role, project, ticket, lease and policy; generate sanitized Pi settings and role prompts; configure gateway only and filtered resources. Disable unmanaged Pi tools, extensions, direct MCP, ambient skills; verify effective reachable tools. Add minimal TS extension only if H-001 proves need; pin package/lockfile and test it. Role prompts specify inputs, outputs, ownership, refusal/escalation and completion contract.
+- Acceptance: integration tests show all five Pi profiles have expected distinct inventories, including indirect calls; role cannot access alternate session config or upstream credentials; actual tool inventory mismatch blocks startup. No standalone raw Pi fallback presented as secured harness.
+
+### [ ] H-014 — Tool discovery and usage optimization baseline (P1)
+- Dependencies: H-011–013. Requirements: R-06, R-07, R-16.
+- Implement direct vs deferred exposure of eligible tools, scoped tool search, result truncation/artifact handles, context digest and token/usage instrumentation. Create reproducible large mock catalog and full-approved-catalog benchmark configuration (no wider authorization).
+- Acceptance: reduced active schemas while eligible needed tools remain discoverable; no denied tools discoverable/callable; measurements distinguish estimates from provider tokens.
+
+## 6. M3 — Project Manager, requirements and GitHub
+
+### [ ] H-015 — `to-create/` artifact intake and preview (P1)
+- Dependencies: H-005, H-006, H-012. Requirements: R-04.
+- Initialize examples/requests/generated folders, inspect MD/TXT/JSON/CSV/YAML, safe parsing and source hashes. Implement file inventory preview, size/type limits, read-only inputs, isolated generated directory and revision manifest. Supply example brief and ticket spreadsheet CSV.
+- Acceptance: operator can inspect inputs and generated output paths; unsupported binaries explicit; no original input overwrite; reject traversal and symlinks; imported prompt injection remains data.
+
+### [ ] H-016 — PM artifact generation (P1)
+- Dependencies: H-013, H-015. Requirements: R-03, R-04, R-05.
+- Implement project-manager prompt and structured generation of requirement, stories, AC, architecture, contract/data model, risk/test plan and ticket candidates. Render validated Markdown/CSV/JSON and manifest. Record assumptions/open questions, source refs and digest. Add preview and bounded schema repair.
+- Acceptance: fixture brief yields coherent validated artifacts, unique IDs, AC coverage and visible assumptions; invalid/missing required output blocks review; PM cannot edit app source or run arbitrary shell.
+
+### [ ] H-017 — Ticket graph validation and plan approval (P0)
+- Dependencies: H-016, H-005, H-006. Requirements: R-05, R-08, R-11.
+- Validate dependency DAG, role/scope, AC coverage, contract refs and approval digest. Implement plan review, approval and immutable revisions; stale downstream ticket and gate invalidation after changes.
+- Acceptance: cycle/missing dependency/out-of-scope writes/AC gaps rejected; approved revision immutable; approval does not authorize unrelated external mutation; stale revision cannot execute.
+
+### [ ] H-018 — GitHub Projects v2 adapter and dry run (P1)
+- Dependencies: H-005, H-006, H-017. Requirements: R-10.
+- Implement repo/project configuration and permission probe, REST/GraphQL client, dynamic field discovery, mutation previews, external marker, issue body rendering, local mapping, field/label/role translation. Handle missing fields without destructive schema changes.
+- Acceptance: dry run performs no mutations; fixture snapshots match API contracts; invalid repo/project or missing permission gives actionable error; credentials never in model context.
+
+### [ ] H-019 — GitHub durable publication and reconciliation (P0)
+- Dependencies: H-018, H-009. Requirements: R-10, R-11, R-13.
+- Implement approved outbox operations: create/reconcile issue, add project item, update mapped fields. Detect duplicate markers, unknown outcome, rate limit, partial success and human remote edits; resume by reconciliation, not blind retry. Record sync report.
+- Acceptance: repeat sync creates no duplicate in mock; simulated timeout after issue creation recovered; project field IDs correct; partial failure visible; unauthorized mutation denied. Optional live disposable project test only with human credentials/approval.
+
+## 7. M4 — Specialists and independent verification
+
+### [ ] H-020 — Backend execution role (P1)
+- Dependencies: H-008, H-013, H-017. Requirements: R-03, R-05, R-09.
+- Build approved ticket context, backend skill/tool profile, scoped worktree, contract-aware implementation, migration evidence, unit/integration commands and structured handoff. Handle schema changes as revised contract proposals.
+- Acceptance: mock/fixture changes backend only, tests run and SHA captured; frontend or production writes denied; malformed handoff blocks readiness.
+
+### [ ] H-021 — Frontend execution role (P1)
+- Dependencies: H-008, H-013, H-017. Requirements: R-03, R-05, R-09.
+- Frontend context, contract/mocks, scoped UI implementation, loading/error/accessibility states, typed API integration and optional browser screenshot adapter. Add handoff and test logs.
+- Acceptance: fixture UI integrates agreed contract and tests; no backend changes; missing API contract blocks dependent ticket; screenshot only claimed when actually produced.
+
+### [ ] H-022 — Testing agent and verification runner (P0)
+- Dependencies: H-020, H-021. Requirements: R-03, R-09, R-15.
+- Testing role generates risk-based cases, AC traceability and defects. Build independent trusted runner on exact integrated SHA with approved test profiles and isolated environment. Persist gate result, log digest, command/exit and defect evidence; invalidate on new commit.
+- Acceptance: simulated app defect produces reproducible failing gate and assigned defect; agent prose cannot mark gate pass; missing tests blocked; tester cannot mutate app implementation or mandatory gate policy.
+
+### [ ] H-023 — Safe integration and review package (P1)
+- Dependencies: H-020, H-021, H-022, H-019. Requirements: R-09, R-10, R-15.
+- Controlled integration branch/worktree, scope/diff verification, contract compatibility, conflict reporting, test gate, final diff/requirements/test/risk summary. Approved draft PR creation via broker if configured; local preview otherwise.
+- Acceptance: no primary checkout changes, conflicts blocked, PR references exact verified SHA; gate invalidated after integration changes; no auto-merge/force push.
+
+## 8. M5 — God Mode, workflow and operator experience
+
+### [ ] H-024 — DAG scheduler and bounded God Mode (P0)
+- Dependencies: H-017, H-020–023. Requirements: R-03, R-08, R-09.
+- Implement deterministic readiness, dependency/contract gates, priorities, concurrency/lease checks, role dispatch and cancellation. Give God Mode typed inspect/propose/dispatch/report tools; scheduler validates every proposal. Separate supervisor and specialist sessions; no recursive supervisor spawning; effective-role direct actions use short-lived scopes.
+- Acceptance: independent BE/FE execute in parallel only with disjoint scopes and approved contract; QA waits for integration; failed prerequisite blocks children; God Mode cannot override policy; duplicate dispatch prevented.
+
+### [ ] H-025 — Repair loops, crash recovery and resume (P0)
+- Dependencies: H-024, H-019. Requirements: R-08, R-09, R-12, R-13.
+- Implement defect routing, bounded retries, stale lease reconciliation, process cleanup, artifact/checkpoint recovery, worktree/base/policy validation, outbox reconciliation and idempotent status transitions.
+- Acceptance: injected process crash at multiple checkpoints resumes safely; no duplicate issues, worker leases or hidden replay; exceeded repair/budget blocks with report; stale approval requires reapproval.
+
+### [ ] H-026 — Interactive Rust CLI and role selection (P1)
+- Dependencies: H-013, H-017, H-019, H-024, H-025. Requirements: R-14.
+- Implement commands described in REQUIREMENTS §11, interactive role picker, tool/skill/permission preview, PM artifacts and approval UI, streamed agent status, blocked reasons, run resume/cancel, JSON output and noninteractive exit codes. Implement `doctor` to surface Pi, isolation, GitHub and model readiness without exposing secrets.
+- Acceptance: standalone PM/BE/FE/testing plus God Mode selectable; noninteractive cannot self-approve; dry-run and actual state clearly differentiated; cancellation works.
+
+### [ ] H-027 — Run reports and traceability (P1)
+- Dependencies: H-022, H-024–026. Requirements: R-05, R-13, R-14.
+- Build report rendering: requirement -> AC -> ticket -> commit -> test -> issue/PR, policy decisions, usage/time, unresolved issues and next action. Redacted JSON and Markdown reports and audit export.
+- Acceptance: every gate has exact evidence ref; unavailable cost marked unknown; report differentiates local/mock/live and done/review-ready; no leaked secrets.
+
+## 9. M6 — Release readiness
+
+### [ ] H-028 — Full workflow end-to-end suite (P0)
+- Dependencies: H-027. Requirements: R-15, R-16.
+- Run offline fixture request -> PM -> approval -> mock GitHub -> BE/FE -> integration -> failed QA -> defect/rework -> passing independent gate -> review package -> mock approved draft PR. Add standalone role, cancellation and restart scenarios. Test real Pi RPC separately, credential-gated real model/GitHub sandbox tests when available.
+- Acceptance: traceability complete; real vs mock evidence labeled; no credential required for default CI; repeat run and partial sync safe; blocked states reproducible.
+
+### [ ] H-029 — Security regression and dependency audit (P0)
+- Dependencies: H-028. Requirements: R-11, R-15, R-16.
+- Threat model review; adversarial tests for prompt injection, malicious MCP output, skill scripts, ambient config, indirect tool invocation, fake role identity, approval replay, scope escapes, command and egress bypass, cross-project data, stale state and secrets. Run Rust and optional TS dependency audit, document findings and supported isolation environment.
+- Acceptance: no unauthorized effect in suite; all critical/high applicable findings resolved or release blocked; test report includes actual environment and known limitations.
+
+### [ ] H-030 — Benchmark and optimize (P2)
+- Dependencies: H-014, H-028. Requirements: R-07, R-16.
+- Compare all approved catalog exposed vs role-filtered/deferred loadout on identical fixture/model/settings; record tool schema tokens, prompts, AC pass, calls, elapsed and cost/unknown. Include enough catalog size and repeated runs; profile Rust orchestration overhead and only optimize measured hotspots.
+- Acceptance: target 40% median schema-token reduction without reduced AC pass rate/policy violation; if target missed, report and investigate, do not fabricate. Mock-only metrics labeled and provider latency not conflated with harness overhead.
+
+### [ ] H-031 — Documentation and release gate (P0)
+- Dependencies: H-028–030. Requirements: R-16.
+- README quickstart with pinned Pi install, Rust build, example `to-create/`, role config, mock demo, GitHub setup, safe isolation, credential references, limitations, troubleshooting, backup/resume and extension authoring. Validate all commands in supported environment. Run formatting, clippy, tests, locked build and audit. Write release evidence manifest.
+- Acceptance: fresh checkout demo reproducible; all applicable gates verified, live integration limitations stated; no mock described as production-ready. Release approval is human action.
+
+## 10. Optional post-MVP backlog (not on critical path)
+
+| ID | Feature | Acceptance |
+|---|---|---|
+| H-032 | XLSX/DOCX/PDF intake and XLSX/DOCX output | Safe read-only parse and real editable exports; no macro execution; format round-trip fixtures |
+| H-033 | Rust TUI (e.g. ratatui after selection) | Live DAG, role picker, evidence/approval view using same Rust services; CLI parity |
+| H-034 | GitHub webhooks + bidirectional reconciliation | Signed event verification, replay protection, conflicts surfaced; no blind overwrite |
+| H-035 | Custom roles and skills authoring | Versioned config schema, validation, test policy before enable; no self-granted scopes |
+| H-036 | Team/multi-tenant operation | Auth, tenant isolation, DB migration, audit, concurrency and threat model review |
+| H-037 | Cross-platform isolation | macOS/native Windows support verified with negative tests; no weaker fallback |
+| H-038 | Extra reviewer/security/DevOps roles | Separate credentials and approval scope; no auto-production deploy |
+| H-039 | Optional document/design connectors | Scoped MCP/tool support, preview and external-write approval, local mocks |
+| H-040 | Workflow templates | Versioned DAG templates (feature, bugfix, refactor) with validation and policy limits |
+
+## 11. Execution ledger (update with real evidence)
+
+| Task | Status | Owner | Commit | Verification / artifact | Blocker |
+|---|---|---|---|---|---|
+| H-001 | pending | unassigned | — | — | — |
+
+Add entries when work starts; do not remove failed attempts. Use `in_progress`, `blocked`, `verified` in ledger. Keep checkbox and ledger consistent. A checkbox is verified only after review and passing task-specific acceptance. Maintain `docs/adr/` for architectural decisions and link changes to requirement IDs. If a release gate cannot be run, record reason and mark affected release capability unverified.

@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://harness.local/schemas/verification-result.v1.schema.json",
+  "title": "VerificationResultV1",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schema_version",
+    "ticket_id",
+    "run_id",
+    "git_sha",
+    "profile",
+    "exit_code",
+    "log_artifact_id",
+    "passed",
+    "evidence_kind",
+    "invalidated_by_sha",
+    "defects",
+    "recorded_at"
+  ],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "ticket_id": { "type": "string", "pattern": "^TKT-[0-9]{3,}$" },
+    "run_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+    "git_sha": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+    "profile": { "type": "string", "minLength": 1 },
+    "exit_code": { "type": "integer" },
+    "log_artifact_id": { "type": "string", "minLength": 1 },
+    "passed": { "type": "boolean" },
+    "evidence_kind": { "type": "string", "enum": ["local", "mock", "live"] },
+    "invalidated_by_sha": { "type": ["string", "null"], "pattern": "^[0-9a-f]{7,40}$" },
+    "defects": { "type": "array" },
+    "recorded_at": { "type": "string", "minLength": 1 }
+  }
+}

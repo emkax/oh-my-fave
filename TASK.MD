@@ -46,7 +46,7 @@ flowchart TD
 - Create Rust workspace, toolchain/MSRV, minimal dependencies and dependency direction. Implement `harness --help`, version, common typed errors and structured tracing. CI for format, clippy, tests, locked build, dependency audit; document tool availability. Commit lockfiles and `.gitignore` for secrets/runtime state.
 - Acceptance: clean checkout builds and runs CLI; CI uses no credentials; no empty microservice scaffolding or unrelated UI.
 
-### [ ] H-003 — Domain contracts and schemas (P0)
+### [x] H-003 — Domain contracts and schemas (P0)
 - Dependencies: H-002. Requirements: R-03, R-05, R-08, R-13.
 - Implement typed Role, ProjectId, TicketId, RunId, ArtifactRef, Capability, Ticket, PlanRevision, Approval, Handoff, VerificationResult, lifecycle states and events. JSON Schema with schema_version, serialization round trips, validation errors. Define interfaces for PiRuntime, PolicyEngine, ToolBroker, ArtifactStore, GitHubAdapter and VerificationRunner.
 - Acceptance: reject invalid roles, IDs, references and transitions; schema examples validate; backward-compatible unknown noncritical fields documented; core has no IO dependencies.
@@ -222,6 +222,7 @@ flowchart TD
 | Task | Status | Owner | Commit | Verification / artifact | Blocker |
 |---|---|---|---|---|---|
 | H-001 | verified | runtime-spike | `ef14d5d` | `docs/adr/0001-pi-integration.md`, `config/pi-runtime.json`, `scripts/setup-pi.{ps1,sh}`, `fixtures/pi-protocol/real-capture-0.85.1.jsonl`; `setup-pi.ps1` exit 0 (`@earendil-works/pi-coding-agent@0.85.1`); live RPC `get_state` + `get_commands` + `parse` error exit 0 | live model prompt unverified (no provider credentials) |
-| H-002 | verified | rust-core | pending-backfill | `rustc 1.100.1` (`x86_64-pc-windows-gnu`), `Cargo.toml` (MSRV 1.88), `Cargo.lock`, `rust-toolchain.toml`, `.github/workflows/ci.yml`, `docs/adr/0002-workspace-and-storage.md`, 10 workspace crates; `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (1 passed), `cargo build --workspace --locked`, `harness --help`/`version` all exit 0 | `cargo-audit` not installed locally |
+| H-002 | verified | rust-core | `14f0a4c` | `rustc 1.100.1` (`x86_64-pc-windows-gnu`), `Cargo.toml` (MSRV 1.88), `Cargo.lock`, `rust-toolchain.toml`, `.github/workflows/ci.yml`, `docs/adr/0002-workspace-and-storage.md`, 10 workspace crates; `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (1 passed), `cargo build --workspace --locked`, `harness --help`/`version` all exit 0 | `cargo-audit` not installed locally |
+| H-003 | verified | rust-core | pending-backfill | `crates/harness-core/src/{ids,role,domain,traits,schema}.rs`, `schemas/*.v1.schema.json`, `crates/harness-core/tests/contracts.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (5 passed: 4 contracts + 1 CLI), `cargo build --locked` exit 0; `cargo tree -p harness-core` IO-free | — |
 
 Add entries when work starts; do not remove failed attempts. Use `in_progress`, `blocked`, `verified` in ledger. Keep checkbox and ledger consistent. A checkbox is verified only after review and passing task-specific acceptance. Maintain `docs/adr/` for architectural decisions and link changes to requirement IDs. If a release gate cannot be run, record reason and mark affected release capability unverified.

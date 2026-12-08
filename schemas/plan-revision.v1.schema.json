@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://harness.local/schemas/plan-revision.v1.schema.json",
+  "title": "PlanRevisionV1",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schema_version",
+    "plan_id",
+    "project_id",
+    "revision",
+    "digest",
+    "requirements",
+    "acceptance_criteria",
+    "assumptions",
+    "open_decisions",
+    "exclusions",
+    "tickets",
+    "status",
+    "created_at"
+  ],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "plan_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+    "project_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+    "revision": { "type": "integer", "minimum": 1 },
+    "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "requirements": { "type": "array" },
+    "acceptance_criteria": { "type": "array" },
+    "assumptions": { "type": "array", "items": { "type": "string" } },
+    "open_decisions": { "type": "array" },
+    "exclusions": { "type": "array", "items": { "type": "string" } },
+    "tickets": { "type": "array" },
+    "status": { "type": "string", "enum": ["draft", "approved", "superseded", "rejected"] },
+    "created_at": { "type": "string", "minLength": 1 }
+  }
+}

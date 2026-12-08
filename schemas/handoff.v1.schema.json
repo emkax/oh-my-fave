@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://harness.local/schemas/handoff.v1.schema.json",
+  "title": "HandoffV1",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schema_version",
+    "ticket_id",
+    "run_id",
+    "role",
+    "base_sha",
+    "head_sha",
+    "artifact_ids",
+    "changed_files",
+    "tests",
+    "unresolved_risks",
+    "next_role_needs",
+    "outcome"
+  ],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "ticket_id": { "type": "string", "pattern": "^TKT-[0-9]{3,}$" },
+    "run_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+    "role": { "type": "string", "enum": ["project-manager", "back-end", "front-end", "testing", "god-mode"] },
+    "base_sha": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+    "head_sha": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+    "artifact_ids": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "changed_files": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "tests": { "type": "array" },
+    "unresolved_risks": { "type": "array", "items": { "type": "string" } },
+    "next_role_needs": { "type": "array", "items": { "type": "string" } },
+    "outcome": { "type": "string", "enum": ["ready_for_integration", "contract_revision_proposed", "blocked", "failed"] }
+  }
+}

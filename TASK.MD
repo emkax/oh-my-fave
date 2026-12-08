@@ -35,7 +35,7 @@ flowchart TD
 
 ## 3. M0 — Technical foundation
 
-### [ ] H-001 — Upstream Pi compatibility spike (P0)
+### [x] H-001 — Upstream Pi compatibility spike (P0)
 - Dependencies: none. Owner: runtime specialist. Requirements: R-01, R-02.
 - Inspect existing repo, upstream Pi docs and installed CLI/SDK types. Select supported stable version, verify license and package identity, installation, auth setup, startup flags, resource discovery isolation, active tools and MCP exposure. Capture real RPC handshake, command/error/event fixtures, settled semantics, session path behavior and clean shutdown. Compare RPC vs a minimal TS bridge; choose RPC unless a concrete limitation requires bridge.
 - Deliver: `docs/adr/0001-pi-integration.md`, pinned runtime manifest/setup script, sanitized protocol fixtures, capability table and blockers.
@@ -221,6 +221,6 @@ flowchart TD
 
 | Task | Status | Owner | Commit | Verification / artifact | Blocker |
 |---|---|---|---|---|---|
-| H-001 | pending | unassigned | — | — | — |
+| H-001 | verified | runtime-spike | pending-backfill | `docs/adr/0001-pi-integration.md`, `config/pi-runtime.json`, `scripts/setup-pi.{ps1,sh}`, `fixtures/pi-protocol/real-capture-0.85.1.jsonl`; `setup-pi.ps1` exit 0 (`@earendil-works/pi-coding-agent@0.85.1`); live RPC `get_state` + `get_commands` + `parse` error exit 0 | live model prompt unverified (no provider credentials) |
 
 Add entries when work starts; do not remove failed attempts. Use `in_progress`, `blocked`, `verified` in ledger. Keep checkbox and ledger consistent. A checkbox is verified only after review and passing task-specific acceptance. Maintain `docs/adr/` for architectural decisions and link changes to requirement IDs. If a release gate cannot be run, record reason and mark affected release capability unverified.

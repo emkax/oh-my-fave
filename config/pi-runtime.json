@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "package_name": "@earendil-works/pi-coding-agent",
+  "pinned_version": "0.85.1",
+  "license": "MIT",
+  "min_node_version": "22.19.0",
+  "transport": "rpc",
+  "rpc_framing": "jsonl-lf",
+  "terminal_settle_event": "agent_settled",
+  "isolation_flags": [
+    "--mode",
+    "rpc",
+    "--no-builtin-tools",
+    "--no-extensions",
+    "--no-skills",
+    "--no-prompt-templates",
+    "--no-themes",
+    "--no-context-files",
+    "--no-approve",
+    "--offline"
+  ],
+  "isolated_env": {
+    "PI_OFFLINE": "1",
+    "PI_SKIP_VERSION_CHECK": "1",
+    "PI_TELEMETRY": "0"
+  },
+  "verified_capabilities": {
+    "live_rpc_handshake": true,
+    "get_state_verified": true,
+    "get_commands_verified": true,
+    "parse_error_handling_verified": true,
+    "live_model_prompt_verified": false,
+    "live_model_prompt_note": "No provider credentials configured in development environment"
+  }
+}

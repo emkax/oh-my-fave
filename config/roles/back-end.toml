@@ -22,6 +22,7 @@ allowed_tools = [
   "write_file",
   "patch_file",
   "list_dir",
+  "docs_search",
   "run_profile",
   "emit_handoff",
   "discover_tools",

@@ -19,6 +19,7 @@ requires_approval = ["publish_git_hub_plan"]
 allowed_tools = [
   "read_file",
   "list_dir",
+  "docs_search",
   "intake_preview",
   "plan_draft",
   "ticket_validate",

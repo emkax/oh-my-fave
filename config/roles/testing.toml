@@ -21,6 +21,7 @@ allowed_tools = [
   "read_file",
   "write_file",
   "list_dir",
+  "docs_search",
   "run_profile",
   "browser_preview",
   "report_defect",

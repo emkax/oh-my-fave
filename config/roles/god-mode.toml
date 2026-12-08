@@ -18,6 +18,7 @@ requires_approval = ["publish_git_hub_plan", "create_draft_pull_request"]
 allowed_tools = [
   "read_file",
   "list_dir",
+  "docs_search",
   "inspect_graph",
   "propose_dispatch",
   "request_approval",

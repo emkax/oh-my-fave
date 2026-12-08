@@ -1,0 +1,98 @@
+[[servers]]
+id = "local-workspace"
+transport = "mock_local"
+version = "1.0.0"
+digest = "sha256:local-workspace-v1"
+command = "harness-mcp-local"
+args = ["--mode", "workspace"]
+secret_refs = []
+allow_local_dev = true
+risk = "medium"
+
+[[servers.tools]]
+name = "read_file"
+description = "Read a scoped file inside the ticket worktree"
+required_capability = "read_project_source"
+allowed_roles = ["project-manager", "back-end", "front-end", "testing", "god-mode"]
+input_schema_json = '{"type":"object","required":["path"],"properties":{"path":{"type":"string"}}}'
+
+[[servers.tools]]
+name = "list_dir"
+description = "List entries in a scoped worktree directory"
+required_capability = "read_project_source"
+allowed_roles = ["project-manager", "back-end", "front-end", "testing", "god-mode"]
+input_schema_json = '{"type":"object","required":["path"],"properties":{"path":{"type":"string"}}}'
+
+[[servers.tools]]
+name = "write_file"
+description = "Write a file inside the authorized ticket write scope"
+required_capability = "write_backend_source"
+allowed_roles = ["back-end"]
+input_schema_json = '{"type":"object","required":["path","content"],"properties":{"path":{"type":"string"},"content":{"type":"string"}}}'
+
+[[servers.tools]]
+name = "patch_file"
+description = "Patch a file inside the authorized ticket write scope"
+required_capability = "write_backend_source"
+allowed_roles = ["back-end"]
+input_schema_json = '{"type":"object","required":["path","target","replacement"],"properties":{"path":{"type":"string"},"target":{"type":"string"},"replacement":{"type":"string"}}}'
+
+[[servers]]
+id = "local-frontend"
+transport = "mock_local"
+version = "1.0.0"
+digest = "sha256:local-frontend-v1"
+command = "harness-mcp-local"
+args = ["--mode", "frontend"]
+secret_refs = []
+allow_local_dev = true
+risk = "medium"
+
+[[servers.tools]]
+name = "browser_preview"
+description = "Render sandbox UI preview and capture accessible state"
+required_capability = "write_frontend_source"
+allowed_roles = ["front-end", "testing"]
+input_schema_json = '{"type":"object","required":["url"],"properties":{"url":{"type":"string"}}}'
+
+[[servers]]
+id = "local-github"
+transport = "mock_local"
+version = "1.0.0"
+digest = "sha256:local-github-v1"
+command = "harness-mcp-local"
+args = ["--mode", "github"]
+secret_refs = ["GITHUB_TOKEN"]
+allow_local_dev = true
+risk = "high"
+
+[[servers.tools]]
+name = "github_dry_run"
+description = "Preview GitHub Issues and Projects v2 mutations without applying"
+required_capability = "read_planning_inputs"
+allowed_roles = ["project-manager", "god-mode"]
+input_schema_json = '{"type":"object","required":["plan_id"],"properties":{"plan_id":{"type":"string"}}}'
+
+[[servers.tools]]
+name = "github_sync"
+description = "Apply approved GitHub Issues and Projects v2 mutations"
+required_capability = "publish_git_hub_plan"
+allowed_roles = ["project-manager", "god-mode"]
+input_schema_json = '{"type":"object","required":["plan_id","revision"],"properties":{"plan_id":{"type":"string"},"revision":{"type":"integer"}}}'
+
+[[servers]]
+id = "remote-docs"
+transport = "streamable_http"
+version = "1.0.0"
+digest = "sha256:remote-docs-v1"
+url = "https://docs.example.invalid/mcp"
+secret_refs = ["DOCS_API_KEY"]
+allow_local_dev = false
+risk = "low"
+
+[[servers.tools]]
+name = "docs_search"
+description = "Search vetted technical documentation"
+required_capability = "read_project_source"
+allowed_roles = ["project-manager", "back-end", "front-end", "testing", "god-mode"]
+input_schema_json = '{"type":"object","required":["query"],"properties":{"query":{"type":"string"}}}'

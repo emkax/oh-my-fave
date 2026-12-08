@@ -144,3 +144,26 @@ fn rejects_malicious_script_tampered_hash_and_excluded_context_files() {
     );
     assert!(pack.authoritative_refs.iter().any(|r| r.contains("AC-001")));
 }
+
+#[test]
+fn skill_authoring_scaffolds_and_validates_hash_cleanly() {
+    use harness_context::{scaffold_skill_package, validate_authored_skill};
+    use std::collections::BTreeSet;
+
+    let tmp = std::env::temp_dir().join(format!("ohmyfave-skill-author-{}", uuid::Uuid::new_v4()));
+    let roles = BTreeSet::from([Role::BackEnd]);
+    let res = scaffold_skill_package(
+        &tmp,
+        "custom-api-lint",
+        roles,
+        "Lint backend API routes strictly against OpenAPI contracts.",
+        BTreeSet::new(),
+    )
+    .expect("scaffold valid skill");
+    assert!(res.skill_md_path.is_file());
+    assert!(res.manifest_path.is_file());
+
+    let reg = validate_authored_skill(&tmp, "custom-api-lint").expect("load authored skill");
+    assert_eq!(reg.len(), 1);
+    let _ = std::fs::remove_dir_all(&tmp);
+}

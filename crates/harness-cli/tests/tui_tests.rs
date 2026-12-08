@@ -85,3 +85,72 @@ fn test_backend_smoke_snapshots_cover_all_tabs() {
         assert!(lines.iter().any(|l| l.contains("OhMyFAVE")));
     }
 }
+
+#[test]
+fn ohmyfave_roles_validate_and_skills_scaffold_work() {
+    let tmp = TempDir::new();
+    let bin = env!("CARGO_BIN_EXE_ohmyfave");
+
+    let role_file = tmp.0.join("custom-be.toml");
+    fs::write(
+        &role_file,
+        r#"
+schema_version = 1
+name = "be-narrow"
+inherits_from = "back-end"
+description = "Narrow BE role"
+allowed_capabilities = ["read_project_source", "write_backend_source"]
+allowed_tools = ["read_file", "write_file"]
+allowed_write_globs = ["server/routes/**"]
+
+[[policy_tests]]
+name = "allow-be"
+required_capability = "write_backend_source"
+write_path = "server/routes/v1.rs"
+expected_allow = true
+
+[[policy_tests]]
+name = "deny-fe"
+required_capability = "write_frontend_source"
+write_path = "frontend/a.tsx"
+expected_allow = false
+"#,
+    )
+    .unwrap();
+
+    let val_out = Command::new(bin)
+        .args(["--json", "roles", "validate", &role_file.to_string_lossy()])
+        .output()
+        .unwrap();
+    assert!(
+        val_out.status.success(),
+        "roles validate failed: {}",
+        String::from_utf8_lossy(&val_out.stderr)
+    );
+
+    let skills_out_dir = tmp.0.join("skills");
+    let sk_out = Command::new(bin)
+        .args([
+            "--json",
+            "skills",
+            "scaffold",
+            "custom-api-check",
+            "--role",
+            "back-end",
+            "--out",
+            &skills_out_dir.to_string_lossy(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        sk_out.status.success(),
+        "skills scaffold failed: {}",
+        String::from_utf8_lossy(&sk_out.stderr)
+    );
+    assert!(skills_out_dir.join("custom-api-check/SKILL.md").is_file());
+    assert!(
+        skills_out_dir
+            .join("custom-api-check/skill-manifest.toml")
+            .is_file()
+    );
+}

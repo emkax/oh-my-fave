@@ -1,8 +1,11 @@
 //! Curated skill registry, progressive loading, context packs, and tool-discovery optimization.
 
+pub mod authoring;
 pub mod optimization;
 pub mod pack;
 pub mod skills;
+
+pub use authoring::{ScaffoldSkillResult, scaffold_skill_package, validate_authored_skill};
 
 pub use optimization::{
     CatalogToolSchema, LoadoutCache, LoadoutComparisonRow, RoleToolLoadout, TokenUsageMetric,

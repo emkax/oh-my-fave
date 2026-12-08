@@ -4,7 +4,7 @@ use std::process::{Command, ExitCode};
 
 use chrono::{Duration, Utc};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use harness_context::SkillRegistry;
+use harness_context::{SkillRegistry, scaffold_skill_package};
 use harness_core::{
     ApprovalId, ApprovalRecord, GitHubAdapter, HarnessError, PlanId, PlanRevision, ProjectId,
     Result, Role, RunId, RunStatus, SessionId, Sha256Digest, TicketId,
@@ -12,7 +12,7 @@ use harness_core::{
 use harness_github::MockGitHubAdapter;
 use harness_mcp::McpRegistry;
 use harness_pi::PINNED_PI_VERSION;
-use harness_policy::{CostEstimate, DefaultPolicyEngine, Redactor, RoleProfile};
+use harness_policy::{CostEstimate, CustomRoleSpec, DefaultPolicyEngine, Redactor, RoleProfile};
 use harness_store::{ProjectRecord, RunRecord, SqliteStore};
 use harness_workflow::{
     DEFAULT_MAX_INTAKE_FILE_BYTES, DeterministicFixturePmGenerator, ExecutionMode, RunReport,
@@ -144,6 +144,7 @@ enum ReportFormat {
 enum RolesCmd {
     List,
     Inspect { role: String },
+    Validate { file: PathBuf },
 }
 
 #[derive(Debug, Subcommand)]
@@ -161,6 +162,15 @@ enum SkillsCmd {
         role: Option<String>,
         #[arg(long, default_value = "skills")]
         skills_dir: PathBuf,
+    },
+    Scaffold {
+        name: String,
+        #[arg(long, default_value = "back-end")]
+        role: String,
+        #[arg(long, default_value = "Custom scoped role skill package.")]
+        description: String,
+        #[arg(long, default_value = "skills")]
+        out: PathBuf,
     },
 }
 
@@ -519,6 +529,29 @@ fn run_cli(cli: &Cli) -> Result<()> {
                     let human = serde_json::to_string_pretty(profile).unwrap_or_default();
                     emit_output(cli.json, &val, &human);
                 }
+                RolesCmd::Validate { file } => {
+                    let raw = std::fs::read_to_string(file)
+                        .map_err(|e| HarnessError::Io(format!("read custom role: {e}")))?;
+                    let spec = CustomRoleSpec::from_toml_str(&raw)?;
+                    let compiled = spec.validate_and_compile()?;
+                    let val = json!({
+                        "ok": true,
+                        "name": spec.name,
+                        "inherits_from": spec.inherits_from,
+                        "policy_tests": spec.policy_tests.len(),
+                        "compiled_role": compiled,
+                    });
+                    emit_output(
+                        cli.json,
+                        &val,
+                        &format!(
+                            "Validated custom role '{}' (inherits {}, {} policy tests passed)",
+                            spec.name,
+                            spec.inherits_from,
+                            spec.policy_tests.len()
+                        ),
+                    );
+                }
             }
             Ok(())
         }
@@ -549,27 +582,60 @@ fn run_cli(cli: &Cli) -> Result<()> {
             emit_output(cli.json, &val, &human);
             Ok(())
         }
-        Some(Commands::Skills { sub }) => {
-            let SkillsCmd::List { role, skills_dir } = sub;
-            let filter_role: Option<Role> = role.as_deref().map(str::parse).transpose()?;
-            let reg = SkillRegistry::load_from_dir(skills_dir)?;
-            let summaries: Vec<_> = reg
-                .all_summaries()
-                .into_iter()
-                .filter(|s| filter_role.is_none_or(|r| s.compatible_roles.contains(&r)))
-                .collect();
-            let val = serde_json::to_value(&summaries)
-                .map_err(|e| HarnessError::Validation(e.to_string()))?;
-            let mut human = format!("Vetted skills ({}):\n", summaries.len());
-            for s in &summaries {
-                human.push_str(&format!(
-                    "- {} v{} (~{} tokens): {}\n",
-                    s.name, s.version, s.estimated_tokens, s.description
-                ));
+        Some(Commands::Skills { sub }) => match sub {
+            SkillsCmd::List { role, skills_dir } => {
+                let filter_role: Option<Role> = role.as_deref().map(str::parse).transpose()?;
+                let reg = SkillRegistry::load_from_dir(skills_dir)?;
+                let summaries: Vec<_> = reg
+                    .all_summaries()
+                    .into_iter()
+                    .filter(|s| filter_role.is_none_or(|r| s.compatible_roles.contains(&r)))
+                    .collect();
+                let val = serde_json::to_value(&summaries)
+                    .map_err(|e| HarnessError::Validation(e.to_string()))?;
+                let mut human = format!("Vetted skills ({}):\n", summaries.len());
+                for s in &summaries {
+                    human.push_str(&format!(
+                        "- {} v{} (~{} tokens): {}\n",
+                        s.name, s.version, s.estimated_tokens, s.description
+                    ));
+                }
+                emit_output(cli.json, &val, human.trim_end());
+                Ok(())
             }
-            emit_output(cli.json, &val, human.trim_end());
-            Ok(())
-        }
+            SkillsCmd::Scaffold {
+                name,
+                role,
+                description,
+                out,
+            } => {
+                let parsed_role: Role = role.parse()?;
+                let res = scaffold_skill_package(
+                    out,
+                    name,
+                    std::collections::BTreeSet::from([parsed_role]),
+                    description,
+                    std::collections::BTreeSet::new(),
+                )?;
+                let val = json!({
+                    "ok": true,
+                    "name": name,
+                    "skill_dir": res.skill_dir,
+                    "sha256": res.sha256,
+                });
+                emit_output(
+                    cli.json,
+                    &val,
+                    &format!(
+                        "Scaffolded verified skill '{}' at {} (sha256 {})",
+                        name,
+                        res.skill_dir.display(),
+                        res.sha256
+                    ),
+                );
+                Ok(())
+            }
+        },
         Some(Commands::Plan(args)) => handle_plan_cmd(cli, args),
         Some(Commands::Github { sub }) => handle_github_cmd(cli, sub),
         Some(Commands::Run {

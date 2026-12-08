@@ -63,6 +63,11 @@ impl DefaultPolicyEngine {
         self.profiles.get(&role)
     }
 
+    pub fn with_override_profile(mut self, profile: RoleProfile) -> Self {
+        self.profiles.insert(profile.role, profile);
+        self
+    }
+
     /// Computes canonical SHA-256 digest of JSON values with recursively sorted keys.
     pub fn canonical_json_digest(val: &Value) -> Sha256Digest {
         let canonical = canonicalize_json(val);

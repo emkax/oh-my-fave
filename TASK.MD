@@ -127,7 +127,7 @@ flowchart TD
 - Validate dependency DAG, role/scope, AC coverage, contract refs and approval digest. Implement plan review, approval and immutable revisions; stale downstream ticket and gate invalidation after changes.
 - Acceptance: cycle/missing dependency/out-of-scope writes/AC gaps rejected; approved revision immutable; approval does not authorize unrelated external mutation; stale revision cannot execute.
 
-### [ ] H-018 — GitHub Projects v2 adapter and dry run (P1)
+### [x] H-018 — GitHub Projects v2 adapter and dry run (P1)
 - Dependencies: H-005, H-006, H-017. Requirements: R-10.
 - Implement repo/project configuration and permission probe, REST/GraphQL client, dynamic field discovery, mutation previews, external marker, issue body rendering, local mapping, field/label/role translation. Handle missing fields without destructive schema changes.
 - Acceptance: dry run performs no mutations; fixture snapshots match API contracts; invalid repo/project or missing permission gives actionable error; credentials never in model context.
@@ -237,6 +237,7 @@ flowchart TD
 | H-014 | verified | rust-core | `67c6bad` | `crates/harness-context/src/optimization.rs`, `crates/harness-context/tests/optimization_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (29 passed incl. 64-tool baseline >=40% token reduction across all 5 roles), `cargo build --locked` exit 0 | estimated schema tokens (`chars_div_4`, not live LLM billing) |
 | H-015 | verified | workflow | `c048d40` | `crates/harness-workflow/src/intake.rs`, `crates/harness-workflow/tests/intake_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (30 passed), `cargo build --locked` exit 0 | — |
 | H-016 | verified | workflow | `56aacc4` | `crates/harness-workflow/src/pm.rs`, `crates/harness-workflow/tests/pm_generation_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (31 passed), `cargo build --locked` exit 0 | — |
-| H-017 | verified | workflow | pending-backfill | `crates/harness-workflow/src/plan.rs`, `crates/harness-workflow/tests/plan_approval_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (33 passed incl. 2 plan/DAG tests), `cargo build --locked` exit 0 | — |
+| H-017 | verified | workflow | `fdb3930` | `crates/harness-workflow/src/plan.rs`, `crates/harness-workflow/tests/plan_approval_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (33 passed incl. 2 plan/DAG tests), `cargo build --locked` exit 0 | — |
+| H-018 | verified | workflow | pending-backfill | `crates/harness-github/src/client.rs`, `crates/harness-github/tests/github_client_tests.rs` (`reqwest 0.12.28` `rustls-tls`); `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (36 passed incl. 3 GitHub client/loopback HTTP tests), `cargo build --locked` exit 0 | live GitHub API gated on credentials (mock & loopback HTTP verified) |
 
 Add entries when work starts; do not remove failed attempts. Use `in_progress`, `blocked`, `verified` in ledger. Keep checkbox and ledger consistent. A checkbox is verified only after review and passing task-specific acceptance. Maintain `docs/adr/` for architectural decisions and link changes to requirement IDs. If a release gate cannot be run, record reason and mark affected release capability unverified.

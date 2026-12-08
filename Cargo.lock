@@ -627,6 +627,7 @@ dependencies = [
 name = "harness-workflow"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "harness-context",
  "harness-core",
  "harness-github",
@@ -635,7 +636,10 @@ dependencies = [
  "harness-policy",
  "harness-store",
  "harness-workspace",
+ "serde",
+ "serde_json",
  "thiserror",
+ "uuid",
 ]
 
 [[package]]

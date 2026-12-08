@@ -112,7 +112,7 @@ flowchart TD
 
 ## 6. M3 — Project Manager, requirements and GitHub
 
-### [ ] H-015 — `to-create/` artifact intake and preview (P1)
+### [x] H-015 — `to-create/` artifact intake and preview (P1)
 - Dependencies: H-005, H-006, H-012. Requirements: R-04.
 - Initialize examples/requests/generated folders, inspect MD/TXT/JSON/CSV/YAML, safe parsing and source hashes. Implement file inventory preview, size/type limits, read-only inputs, isolated generated directory and revision manifest. Supply example brief and ticket spreadsheet CSV.
 - Acceptance: operator can inspect inputs and generated output paths; unsupported binaries explicit; no original input overwrite; reject traversal and symlinks; imported prompt injection remains data.
@@ -234,6 +234,7 @@ flowchart TD
 | H-011 | verified | rust-core | `5909e2b` | `config/mcp/approved-servers.toml`, `crates/harness-mcp/src/{registry,gateway}.rs`, `crates/harness-mcp/tests/gateway_tests.rs` (`rmcp 3.12.1`); `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (24 passed), `cargo build --locked` exit 0 | — |
 | H-012 | verified | rust-core | `aa071de` | `skills/*/{SKILL.md,skill-manifest.toml}` (8 starter skills), `crates/harness-context/src/{skills,pack}.rs`, `crates/harness-context/tests/context_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (26 passed), `cargo build --locked` exit 0 | — |
 | H-013 | verified | pi-integration | `62fcb17` | `pi-bridge/{package.json,tsconfig.json,src/harness-bridge.ts}`, `crates/harness-pi/src/factory.rs`, `crates/harness-pi/tests/role_session_factory.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (28 passed incl. live Pi `0.85.1` loading `harness-bridge.ts` & exact inventory check), `cargo build --locked` exit 0 | standalone `tsc` not installed globally (TS loaded & executed by Pi `0.85.1` `jiti`) |
-| H-014 | verified | rust-core | pending-backfill | `crates/harness-context/src/optimization.rs`, `crates/harness-context/tests/optimization_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (29 passed incl. 64-tool baseline >=40% token reduction across all 5 roles), `cargo build --locked` exit 0 | estimated schema tokens (`chars_div_4`, not live LLM billing) |
+| H-014 | verified | rust-core | `67c6bad` | `crates/harness-context/src/optimization.rs`, `crates/harness-context/tests/optimization_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (29 passed incl. 64-tool baseline >=40% token reduction across all 5 roles), `cargo build --locked` exit 0 | estimated schema tokens (`chars_div_4`, not live LLM billing) |
+| H-015 | verified | workflow | pending-backfill | `crates/harness-workflow/src/intake.rs`, `crates/harness-workflow/tests/intake_tests.rs`; `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (30 passed), `cargo build --locked` exit 0 | — |
 
 Add entries when work starts; do not remove failed attempts. Use `in_progress`, `blocked`, `verified` in ledger. Keep checkbox and ledger consistent. A checkbox is verified only after review and passing task-specific acceptance. Maintain `docs/adr/` for architectural decisions and link changes to requirement IDs. If a release gate cannot be run, record reason and mark affected release capability unverified.

@@ -503,7 +503,10 @@ dependencies = [
 name = "harness-workspace"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "harness-core",
+ "harness-store",
+ "serde",
  "thiserror",
  "uuid",
 ]

@@ -42,7 +42,8 @@ ohmyfave
 
 Inside the **OhMyFAVE** TUI (`1`–`4` or `Tab` between **Agent Launcher**, **Live DAG & Tickets**, **Approvals & QA**, and **Doctor & Audit**):
 - `j` / `k` or arrow keys pick among the 8 roles (`project-manager`, `back-end`, `front-end`, `testing`, `god-mode`, `reviewer`, `security`, `devops`).
-- `Enter` starts a guarded interactive **Pi `0.85.1`** session with `--no-builtin-tools --no-extensions --no-skills --no-approve --offline` wired to a per-session localhost HTTP MCP gateway.
+- `Enter` opens interactive **Pi `0.85.1`** with the **OhMyFAVE** symbol, selected role, tool preview status, and a quick guide to sending messages and choosing a model. The footer carries the OhMyFAVE mark as the chat scrolls. Use `/quit` to return to the launcher.
+- Interactive Pi starts with `--no-builtin-tools --no-extensions --no-skills --no-approve --offline` and uses a per-session localhost gateway with a preview tool backend.
 - `o` materializes and previews the guarded role session offline without spawning a live LLM prompt.
 - `a` records a scoped operator session approval; `q` restores the terminal cleanly.
 

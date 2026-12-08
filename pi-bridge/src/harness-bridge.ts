@@ -27,10 +27,28 @@ interface PiToolCallEvent {
   input: Record<string, unknown>;
 }
 
+interface PiHeaderTheme {
+  fg(color: "accent" | "muted" | "text", text: string): string;
+  bold(text: string): string;
+}
+
+interface PiHeader {
+  render(width: number): string[];
+  invalidate(): void;
+}
+
+interface PiSessionStartContext {
+  mode: "tui" | "rpc" | "json" | "print";
+  ui: {
+    setHeader(factory: (tui: unknown, theme: PiHeaderTheme) => PiHeader): void;
+    setStatus(key: string, text: string | undefined): void;
+  };
+}
+
 interface PiExtensionAPI {
   on(
     event: "session_start",
-    handler: (event: unknown, ctx: unknown) => Promise<void> | void
+    handler: (event: unknown, ctx: PiSessionStartContext) => Promise<void> | void
   ): void;
   on(
     event: "tool_call",
@@ -61,6 +79,50 @@ interface PiExtensionAPI {
   setActiveTools(names: string[]): void;
 }
 
+function showOhMyFaveHeader(ui: PiSessionStartContext["ui"]): void {
+  const role = process.env.HARNESS_INTERACTIVE_ROLE ?? "";
+  const scope = /^[a-z-]{1,24}$/.test(role) ? `${role} · Tool preview` : "Tool preview";
+
+  ui.setHeader((_tui, theme) => ({
+    render(width) {
+      const accent = (text: string) => theme.fg("accent", text);
+      const muted = (text: string) => theme.fg("muted", text);
+      const hint = (key: string, action: string) => `${accent(key)}  ${muted(action)}`;
+      const name = (text: string) => theme.bold(theme.fg("text", text));
+
+      if (width < 56) {
+        const mark = width >= 14 ? "▙━✦  " : "";
+        return [
+          "",
+          accent(mark) + name("OhMyFAVE".slice(0, width - mark.length)),
+          muted(scope.slice(0, width)),
+          ...[
+            ["Enter", "Send"],
+            ["/model", "Choose model"],
+            ["/", "Commands"],
+            ["/quit", "Back to launcher"],
+          ]
+            .filter(([key, action]) => key.length + 2 + action.length <= width)
+            .map(([key, action]) => hint(key, action)),
+          "",
+        ];
+      }
+
+      return [
+        "",
+        accent("╭──────╮"),
+        `${accent("│ ▛▀▀  │")}  ${name("OhMyFAVE")}`,
+        `${accent("│ ▙━✦  │")}  ${muted(scope)}`,
+        `${accent("│ ▌    │")}  ${hint("Enter", "Send")}    ${hint("/model", "Choose model")}`,
+        `${accent("╰──────╯")}  ${hint("/", "Commands")}    ${hint("/quit", "Back to launcher")}`,
+        "",
+      ];
+    },
+    invalidate() {},
+  }));
+  ui.setStatus("ohmyfave", "✦ OhMyFAVE");
+}
+
 export default function harnessBridge(pi: PiExtensionAPI): void {
   const gatewayUrl = process.env.HARNESS_GATEWAY_URL;
   const sessionToken = process.env.HARNESS_SESSION_TOKEN;
@@ -84,7 +146,11 @@ export default function harnessBridge(pi: PiExtensionAPI): void {
     }
   });
 
-  pi.on("session_start", async () => {
+  pi.on("session_start", async (_event, ctx) => {
+    if (ctx.mode === "tui") {
+      showOhMyFaveHeader(ctx.ui);
+    }
+
     const res = await fetch(`${gatewayUrl}/tools`, {
       method: "GET",
       headers: {

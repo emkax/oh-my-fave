@@ -866,16 +866,10 @@ fn launch_interactive_pi(state: &TuiState, role_profile: &RoleProfile) -> Result
             .env("PI_CODING_AGENT_DIR", &mat.agent_dir)
             .env("HARNESS_GATEWAY_URL", &gateway_url)
             .env("HARNESS_SESSION_TOKEN", &token)
+            .env("HARNESS_INTERACTIVE_ROLE", role_profile.role.as_str())
             .stdin(Stdio::inherit())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit());
-
-        println!(
-            "Launching OhMyFAVE guarded session: role={} | tools={} | bridge={}",
-            role_profile.role,
-            mat.expected_tools.len(),
-            bridge_path.display()
-        );
 
         let status = cmd
             .status()

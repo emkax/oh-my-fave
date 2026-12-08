@@ -24,6 +24,8 @@ Authoritative identity, capability enforcement, filesystem confinement, command 
 | Prose QA pass or stale-SHA certification | `TestingRunner::certify_ticket_on_sha` requires non-invalidated `VerificationResult` + SHA-256 verified log artifact | `verification_tests.rs`, `security_regressions.rs` |
 | Recursive God Mode or runaway rework | `GodModeCoordinator` forbids `DelegateRole { target_role: GodMode }`; `RepairLoopTracker` caps rework at 2 | `scheduler_tests.rs`, `recovery_tests.rs` |
 | Cross-project data leak & secret exposure | SQLite queries/artifacts check `project_id`; `Redactor` scrubs `ghp_`, `sk-`, `Bearer ` patterns on export & logs | `store_tests.rs`, `budget_audit_tests.rs`, `report_tests.rs` |
+| Cross-tenant token theft / replay / ACL bypass | `TenantManager` stores SHA-256 hashed tokens only; `TenantScopedStore` enforces `project_tenants` ACL fail-closed & immediate revocation | `multitenant_tests.rs` |
+| Forged GitHub webhooks & silent remote overwrites | Constant-time RFC 2104 HMAC-SHA256 `verify_github_signature`; SQLite replay deduplication; human edits transition outbox to `Conflict` | `webhook_tests.rs` |
 
 ## 3. Residual Risks & Environment Limits
 

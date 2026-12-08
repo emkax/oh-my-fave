@@ -18,7 +18,7 @@ use crate::models::{
 const MIGRATION_0001: &str = include_str!("../migrations/0001_initial.sql");
 const MIGRATION_0002: &str = include_str!("../migrations/0002_post_mvp.sql");
 
-fn map_sql_err(err: rusqlite::Error) -> HarnessError {
+pub(crate) fn map_sql_err(err: rusqlite::Error) -> HarnessError {
     HarnessError::Io(format!("sqlite error: {err}"))
 }
 
@@ -55,7 +55,7 @@ fn restrict_permissions_file(_path: &Path) -> Result<()> {
 /// SQLite-backed durable control-plane state store with project partitioning and CAS.
 #[derive(Debug, Clone)]
 pub struct SqliteStore {
-    conn: Arc<Mutex<Connection>>,
+    pub(crate) conn: Arc<Mutex<Connection>>,
     state_root: PathBuf,
 }
 

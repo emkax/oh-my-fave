@@ -3,6 +3,7 @@
 pub mod artifacts;
 pub mod models;
 pub mod sqlite;
+pub mod tenant;
 
 pub use artifacts::LocalArtifactStore;
 pub use models::{
@@ -10,3 +11,4 @@ pub use models::{
     RunRecord, ToolEventRecord,
 };
 pub use sqlite::SqliteStore;
+pub use tenant::{AuthenticatedTenantMember, TenantManager, TenantRecord, TenantScopedStore};

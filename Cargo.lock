@@ -564,6 +564,7 @@ dependencies = [
 name = "harness-cli"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "clap",
  "harness-context",
  "harness-core",
@@ -574,9 +575,12 @@ dependencies = [
  "harness-store",
  "harness-workflow",
  "harness-workspace",
+ "serde",
  "serde_json",
+ "tokio",
  "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]
@@ -612,6 +616,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "harness-core",
+ "harness-store",
  "hex",
  "reqwest",
  "serde",
@@ -688,13 +693,13 @@ dependencies = [
  "harness-core",
  "harness-github",
  "harness-mcp",
- "harness-pi",
  "harness-policy",
  "harness-store",
  "harness-workspace",
  "serde",
  "serde_json",
  "thiserror",
+ "tokio",
  "uuid",
 ]
 

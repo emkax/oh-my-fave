@@ -5,6 +5,7 @@ pub mod intake;
 pub mod integration;
 pub mod plan;
 pub mod pm;
+pub mod recovery;
 pub mod scheduler;
 pub mod specialists;
 pub mod verification;
@@ -26,6 +27,10 @@ pub use pm::{
     DeterministicFixturePmGenerator, GeneratedManifest, PmDraftGenerator, PmDraftPayload,
     RenderedPlanArtifacts, generate_validated_pm_payload, parse_and_validate_pm_payload,
     render_pm_artifacts,
+};
+pub use recovery::{
+    CrashRecoveryReport, MAX_REPAIR_ATTEMPTS, RepairDecision, RepairLoopTracker,
+    reconcile_after_crash, validate_resume_approval,
 };
 pub use scheduler::{DEFAULT_MAX_CONCURRENCY, DagScheduler, ReadyBatch};
 pub use specialists::{

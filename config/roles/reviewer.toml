@@ -1,0 +1,31 @@
+role = "reviewer"
+description = "Read-only code review, diff audit, and architectural feedback without source edits"
+allowed_capabilities = [
+  "read_project_source",
+  "review_diff",
+  "update_own_issue_progress",
+  "discover_tools",
+]
+denied_capabilities = [
+  "write_backend_source",
+  "write_frontend_source",
+  "write_shared_contract",
+  "write_planning_artifacts",
+  "publish_git_hub_plan",
+  "create_draft_pull_request",
+  "schedule_delegation",
+  "deploy_production",
+]
+requires_approval = []
+allowed_tools = [
+  "read_file",
+  "list_dir",
+  "docs_search",
+  "contract_inspect",
+  "git_diff_read",
+  "emit_handoff",
+  "discover_tools",
+]
+allowed_write_globs = ["reports/reviews/**"]
+allowed_command_profiles = []
+can_spawn_specialists = false

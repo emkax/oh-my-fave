@@ -25,7 +25,7 @@ fn base_req(role: Role, cap: Capability, action: ActionKind) -> PolicyRequest {
 #[test]
 fn all_five_role_profiles_load_and_enforce_matrix() {
     let profiles = RoleProfile::load_embedded_defaults().unwrap();
-    assert_eq!(profiles.len(), 5);
+    assert_eq!(profiles.len(), 8);
 
     let engine = DefaultPolicyEngine::with_defaults().unwrap();
 

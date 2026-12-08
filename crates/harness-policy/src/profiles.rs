@@ -8,6 +8,9 @@ const BE_TOML: &str = include_str!("../../../config/roles/back-end.toml");
 const FE_TOML: &str = include_str!("../../../config/roles/front-end.toml");
 const QA_TOML: &str = include_str!("../../../config/roles/testing.toml");
 const GM_TOML: &str = include_str!("../../../config/roles/god-mode.toml");
+const REV_TOML: &str = include_str!("../../../config/roles/reviewer.toml");
+const SEC_TOML: &str = include_str!("../../../config/roles/security.toml");
+const OPS_TOML: &str = include_str!("../../../config/roles/devops.toml");
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,6 +42,9 @@ impl RoleProfile {
             (Role::FrontEnd, FE_TOML),
             (Role::Testing, QA_TOML),
             (Role::GodMode, GM_TOML),
+            (Role::Reviewer, REV_TOML),
+            (Role::Security, SEC_TOML),
+            (Role::DevOps, OPS_TOML),
         ] {
             let profile = Self::from_toml_str(raw)?;
             if profile.role != expected {

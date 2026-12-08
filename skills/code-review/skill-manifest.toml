@@ -1,0 +1,9 @@
+name = "code-review"
+version = "1.0.0"
+provenance = "harness-curated-post-mvp"
+skill_md_sha256 = "5d3e424f5d7c632f3d55eda3ab1565958e8764f7c5c6022cfe14bc2dd8629595"
+compatible_roles = ["reviewer", "god-mode"]
+tags = ["review", "diff", "audit"]
+required_capabilities = ["review_diff"]
+allowed_resource_paths = []
+trusted = true

@@ -369,13 +369,7 @@ fn select_role(role_arg: Option<&str>, interactive: bool) -> Result<Role> {
                 "--interactive role selection requires a TTY; pass --role <role> instead".into(),
             ));
         }
-        let roles = [
-            Role::ProjectManager,
-            Role::BackEnd,
-            Role::FrontEnd,
-            Role::Testing,
-            Role::GodMode,
-        ];
+        let roles = Role::ALL;
         println!("Select a harness role:");
         for (i, r) in roles.iter().enumerate() {
             println!("  {}) {}", i + 1, r);

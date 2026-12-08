@@ -32,7 +32,7 @@ fn demo_app_dir() -> PathBuf {
 #[test]
 fn starter_skills_load_enforce_role_scope_budget_and_god_mode_catalog() {
     let reg = SkillRegistry::load_from_dir(&repo_skills_dir()).unwrap();
-    assert_eq!(reg.len(), 8);
+    assert_eq!(reg.len(), 11);
 
     let profiles = RoleProfile::load_embedded_defaults().unwrap();
     let be_profile = &profiles[&Role::BackEnd];
@@ -58,7 +58,7 @@ fn starter_skills_load_enforce_role_scope_budget_and_god_mode_catalog() {
 
     // God Mode sees full approved catalog metadata without needing specialist write caps.
     let gm_sel = reg.select_descriptions(Role::GodMode, gm_profile, &["orchestration"], 2000);
-    assert_eq!(gm_sel.selected.len(), 8);
+    assert_eq!(gm_sel.selected.len(), 11);
 }
 
 #[test]

@@ -12,7 +12,7 @@ fn deferred_discovery_and_64_tool_baseline_reduce_schema_tokens_and_block_denied
 
     let profiles = RoleProfile::load_embedded_defaults().unwrap();
     let rows = measure_baseline_vs_loadouts(&catalog, &profiles, 8);
-    assert_eq!(rows.len(), 5);
+    assert_eq!(rows.len(), 8);
 
     for row in &rows {
         assert!(row.direct_tool_count >= 5 && row.direct_tool_count <= 8);

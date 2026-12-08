@@ -1,0 +1,34 @@
+role = "security"
+description = "Security audit, SAST/dependency checks, and threat-model verification without source edits"
+allowed_capabilities = [
+  "read_project_source",
+  "run_security_audit",
+  "run_scoped_command",
+  "report_git_hub_defect",
+  "update_own_issue_progress",
+  "discover_tools",
+]
+denied_capabilities = [
+  "write_backend_source",
+  "write_frontend_source",
+  "write_shared_contract",
+  "write_planning_artifacts",
+  "publish_git_hub_plan",
+  "create_draft_pull_request",
+  "schedule_delegation",
+  "deploy_production",
+]
+requires_approval = ["run_security_audit"]
+allowed_tools = [
+  "read_file",
+  "list_dir",
+  "docs_search",
+  "contract_inspect",
+  "run_profile",
+  "emit_handoff",
+  "report_defect",
+  "discover_tools",
+]
+allowed_write_globs = ["reports/security/**"]
+allowed_command_profiles = ["security-gate"]
+can_spawn_specialists = false

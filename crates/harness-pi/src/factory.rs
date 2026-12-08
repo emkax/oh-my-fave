@@ -346,6 +346,24 @@ impl RoleSessionFactory {
                 "Supervisor only; cannot bypass approvals, isolation, or testing gates, or spawn recursive god-mode",
                 "Request explicit operator approval for external GitHub writes or draft PR creation",
             ),
+            Role::Reviewer => (
+                "Integrated diff, ticket acceptance criteria, contracts, and test evidence",
+                "Read-only structured code review report in reports/reviews/**",
+                "Owns review reports only; cannot edit application source or deploy",
+                "Escalate architectural mismatches or unverified claims as blocking review comments",
+            ),
+            Role::Security => (
+                "Target SHA diff, dependency lockfiles, threat model, and approval policy",
+                "Security audit report in reports/security/** and defect reports",
+                "Read-only audit plus security-gate command profile; cannot mutate source or deploy",
+                "Require explicit operator approval for deep security-audit runs and block severe findings",
+            ),
+            Role::DevOps => (
+                "Infra templates, CI/CD config, build artifacts, and approval scope",
+                "Previewed infra diff checks in infra/** with separate credentials and zero live deployment",
+                "Owns infra/** previews only; automatic production deployment is unconditionally denied",
+                "Escalate live release actions to human operators outside the harness",
+            ),
         };
 
         format!(

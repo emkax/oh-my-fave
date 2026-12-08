@@ -29,7 +29,7 @@
     "plan_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
     "revision": { "type": "integer", "minimum": 1 },
     "title": { "type": "string", "minLength": 1 },
-    "role": { "type": "string", "enum": ["project-manager", "back-end", "front-end", "testing", "god-mode"] },
+    "role": { "type": "string", "enum": ["project-manager", "back-end", "front-end", "testing", "god-mode", "reviewer", "security", "devops"] },
     "priority": { "type": "string", "enum": ["P0", "P1", "P2", "P3"] },
     "requirement_ids": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^REQ-[0-9]{3,}$" } },
     "acceptance_ids": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^AC-[0-9]{3,}$" } },

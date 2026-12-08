@@ -22,7 +22,7 @@
     "schema_version": { "type": "integer", "const": 1 },
     "ticket_id": { "type": "string", "pattern": "^TKT-[0-9]{3,}$" },
     "run_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
-    "role": { "type": "string", "enum": ["project-manager", "back-end", "front-end", "testing", "god-mode"] },
+    "role": { "type": "string", "enum": ["project-manager", "back-end", "front-end", "testing", "god-mode", "reviewer", "security", "devops"] },
     "base_sha": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
     "head_sha": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
     "artifact_ids": { "type": "array", "items": { "type": "string", "minLength": 1 } },

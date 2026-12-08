@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{HarnessError, Result};
 
-/// The five selectable software-house harness roles.
+/// The eight selectable software-house harness roles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Role {
@@ -14,15 +14,22 @@ pub enum Role {
     FrontEnd,
     Testing,
     GodMode,
+    Reviewer,
+    Security,
+    #[serde(rename = "devops")]
+    DevOps,
 }
 
 impl Role {
-    pub const ALL: [Role; 5] = [
+    pub const ALL: [Role; 8] = [
         Role::ProjectManager,
         Role::BackEnd,
         Role::FrontEnd,
         Role::Testing,
         Role::GodMode,
+        Role::Reviewer,
+        Role::Security,
+        Role::DevOps,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -32,6 +39,9 @@ impl Role {
             Role::FrontEnd => "front-end",
             Role::Testing => "testing",
             Role::GodMode => "god-mode",
+            Role::Reviewer => "reviewer",
+            Role::Security => "security",
+            Role::DevOps => "devops",
         }
     }
 
@@ -51,6 +61,15 @@ impl Role {
             }
             Role::GodMode => {
                 "Bounded supervisor coordinating specialists, dependencies, repairs, and approvals"
+            }
+            Role::Reviewer => {
+                "Read-only code review, diff audit, and architectural feedback without source edits"
+            }
+            Role::Security => {
+                "Security audit, SAST/dependency checks, and threat-model verification without source edits"
+            }
+            Role::DevOps => {
+                "CI/CD and infra preview checks with separate scope and no auto-production deployment"
             }
         }
     }
@@ -72,6 +91,9 @@ impl FromStr for Role {
             "front-end" => Ok(Role::FrontEnd),
             "testing" => Ok(Role::Testing),
             "god-mode" => Ok(Role::GodMode),
+            "reviewer" => Ok(Role::Reviewer),
+            "security" => Ok(Role::Security),
+            "devops" => Ok(Role::DevOps),
             _ => Err(HarnessError::Validation(format!("unknown role: {s:?}"))),
         }
     }
@@ -98,6 +120,10 @@ pub enum Capability {
     ScheduleDelegation,
     DiscoverTools,
     InspectCatalog,
+    ReviewDiff,
+    RunSecurityAudit,
+    PreviewInfra,
+    DeployProduction,
 }
 
 /// Canonical relative path pattern (no traversal, absolute paths, drive letters, or NUL).

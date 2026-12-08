@@ -1,0 +1,9 @@
+name = "security-audit"
+version = "1.0.0"
+provenance = "harness-curated-post-mvp"
+skill_md_sha256 = "1d73258dcde29e9843df7909d997be60ed2be1c43aff02c3dbe64ceccab35616"
+compatible_roles = ["security", "god-mode"]
+tags = ["security", "sast", "audit"]
+required_capabilities = ["run_security_audit"]
+allowed_resource_paths = []
+trusted = true

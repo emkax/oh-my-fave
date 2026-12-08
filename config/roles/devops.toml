@@ -1,0 +1,31 @@
+role = "devops"
+description = "CI/CD and infra preview checks with separate scope and no auto-production deployment"
+allowed_capabilities = [
+  "read_project_source",
+  "preview_infra",
+  "run_scoped_command",
+  "update_own_issue_progress",
+  "discover_tools",
+]
+denied_capabilities = [
+  "deploy_production",
+  "write_backend_source",
+  "write_frontend_source",
+  "write_planning_artifacts",
+  "publish_git_hub_plan",
+  "create_draft_pull_request",
+  "schedule_delegation",
+]
+requires_approval = ["preview_infra"]
+allowed_tools = [
+  "read_file",
+  "list_dir",
+  "docs_search",
+  "contract_inspect",
+  "run_profile",
+  "emit_handoff",
+  "discover_tools",
+]
+allowed_write_globs = ["infra/**"]
+allowed_command_profiles = ["integration-gate"]
+can_spawn_specialists = false

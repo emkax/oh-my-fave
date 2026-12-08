@@ -125,6 +125,15 @@ impl DefaultPolicyEngine {
     ) -> std::result::Result<(), (String, String)> {
         let cap = req.required_capability;
 
+        // Unconditional safety invariant: automatic production deployment is never permitted.
+        if cap == Capability::DeployProduction {
+            return Err((
+                "DENY_AUTO_PRODUCTION_DEPLOY".into(),
+                "automatic production deployment is unconditionally forbidden by OhMyFAVE policy"
+                    .into(),
+            ));
+        }
+
         // Explicit denies always win over any allow.
         if self.operator_policy.denied_capabilities.contains(&cap) {
             return Err((

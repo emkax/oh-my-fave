@@ -38,8 +38,8 @@ fn cli_exposes_doctor_roles_mcp_skills_and_plan_approval_lifecycle() {
         String::from_utf8_lossy(&doc_out.stderr)
     );
     let doc_json: Value = serde_json::from_slice(&doc_out.stdout).unwrap();
-    assert_eq!(doc_json["roles_loaded"], 5);
-    assert_eq!(doc_json["skills_loaded"], 8);
+    assert_eq!(doc_json["roles_loaded"], 8);
+    assert_eq!(doc_json["skills_loaded"], 11);
     assert_eq!(doc_json["pi"]["pinned"], "0.85.1");
 
     // 2. Roles, MCP, Skills inspection
@@ -49,7 +49,7 @@ fn cli_exposes_doctor_roles_mcp_skills_and_plan_approval_lifecycle() {
         .unwrap();
     assert!(roles_out.status.success());
     let roles_json: Value = serde_json::from_slice(&roles_out.stdout).unwrap();
-    assert_eq!(roles_json.as_array().unwrap().len(), 5);
+    assert_eq!(roles_json.as_array().unwrap().len(), 8);
 
     let mcp_out = Command::new(harness_bin())
         .args(["--json", "mcp", "list", "--role", "back-end"])

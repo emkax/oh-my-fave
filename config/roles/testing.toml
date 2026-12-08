@@ -1,0 +1,31 @@
+role = "testing"
+description = "Risk-based test plans, defect reproduction, and independent SHA-bound verification"
+allowed_capabilities = [
+  "read_project_source",
+  "write_test_artifacts",
+  "run_scoped_command",
+  "report_git_hub_defect",
+  "discover_tools",
+]
+denied_capabilities = [
+  "write_backend_source",
+  "write_frontend_source",
+  "write_shared_contract",
+  "write_planning_artifacts",
+  "publish_git_hub_plan",
+  "create_draft_pull_request",
+  "schedule_delegation",
+]
+requires_approval = []
+allowed_tools = [
+  "read_file",
+  "write_file",
+  "list_dir",
+  "run_profile",
+  "browser_preview",
+  "report_defect",
+  "discover_tools",
+]
+allowed_write_globs = ["tests/**", "reports/**"]
+allowed_command_profiles = ["integration-gate", "e2e-gate", "security-gate"]
+can_spawn_specialists = false

@@ -1,0 +1,31 @@
+role = "project-manager"
+description = "Requirements discovery, architecture/contract drafts, ticket DAG, and approved GitHub planning sync"
+allowed_capabilities = [
+  "read_project_source",
+  "read_planning_inputs",
+  "write_planning_artifacts",
+  "propose_shared_contract",
+  "publish_git_hub_plan",
+  "discover_tools",
+]
+denied_capabilities = [
+  "write_backend_source",
+  "write_frontend_source",
+  "write_test_artifacts",
+  "run_scoped_command",
+  "create_draft_pull_request",
+]
+requires_approval = ["publish_git_hub_plan"]
+allowed_tools = [
+  "read_file",
+  "list_dir",
+  "intake_preview",
+  "plan_draft",
+  "ticket_validate",
+  "github_dry_run",
+  "github_sync",
+  "discover_tools",
+]
+allowed_write_globs = ["to-create/generated/**"]
+allowed_command_profiles = []
+can_spawn_specialists = false

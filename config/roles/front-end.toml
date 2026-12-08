@@ -1,0 +1,32 @@
+role = "front-end"
+description = "Scoped UI/UX implementation, state handling, accessibility, and typed contract integration"
+allowed_capabilities = [
+  "read_project_source",
+  "write_frontend_source",
+  "write_shared_contract",
+  "run_scoped_command",
+  "update_own_issue_progress",
+  "request_pull_request",
+  "discover_tools",
+]
+denied_capabilities = [
+  "write_backend_source",
+  "write_planning_artifacts",
+  "publish_git_hub_plan",
+  "create_draft_pull_request",
+  "schedule_delegation",
+]
+requires_approval = ["write_shared_contract"]
+allowed_tools = [
+  "read_file",
+  "write_file",
+  "patch_file",
+  "list_dir",
+  "run_profile",
+  "browser_preview",
+  "emit_handoff",
+  "discover_tools",
+]
+allowed_write_globs = ["web/**", "frontend/**", "contracts/**"]
+allowed_command_profiles = ["frontend-unit", "frontend-lint", "frontend-build"]
+can_spawn_specialists = false

@@ -1,5 +1,7 @@
 //! Deny-by-default capability policy, approval verification, budgets, and redaction.
 
-pub fn crate_name() -> &'static str {
-    "harness-policy"
-}
+pub mod engine;
+pub mod profiles;
+
+pub use engine::{DefaultPolicyEngine, PolicyContext, PolicyLayer};
+pub use profiles::RoleProfile;

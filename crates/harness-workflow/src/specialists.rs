@@ -19,7 +19,7 @@ use harness_workspace::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-fn poll_immediate<T>(mut fut: harness_core::BoxFuture<'_, T>) -> Result<T> {
+pub(crate) fn poll_immediate<T>(mut fut: harness_core::BoxFuture<'_, T>) -> Result<T> {
     let waker = std::task::Waker::noop();
     let mut cx = std::task::Context::from_waker(waker);
     match fut.as_mut().poll(&mut cx) {

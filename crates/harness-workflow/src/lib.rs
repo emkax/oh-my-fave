@@ -4,6 +4,7 @@ pub mod intake;
 pub mod plan;
 pub mod pm;
 pub mod specialists;
+pub mod verification;
 
 pub use intake::{
     DEFAULT_MAX_INTAKE_FILE_BYTES, IntakeFileDisposition, IntakeFileRecord, IntakeInventoryPreview,
@@ -22,4 +23,8 @@ pub use specialists::{
     BackendRunner, FrontendEvidence, FrontendRunner, RoleAgentExecutor, ScreenshotEvidenceClaim,
     SpecialistContext, SpecialistProposal, SpecialistRunOutcome, SpecialistToolkit,
     UiStateChecklist,
+};
+pub use verification::{
+    AcceptanceVerificationRecord, GateVerdict, TestingRunner, TrustedVerificationConfig,
+    TrustedVerificationRunner,
 };

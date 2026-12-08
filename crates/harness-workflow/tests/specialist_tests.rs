@@ -75,6 +75,7 @@ impl RoleAgentExecutor for StubBackendExecutor {
                         "outcome": "ready_for_integration"
                     }),
                     contract_revision_proposal: None,
+                    frontend_evidence: None,
                 })
             }
             TestBackendMode::AttemptFrontendWrite => {
@@ -102,6 +103,7 @@ impl RoleAgentExecutor for StubBackendExecutor {
                         "outcome": "ready_for_integration"
                     }),
                     contract_revision_proposal: None,
+                    frontend_evidence: None,
                 })
             }
             TestBackendMode::ContractProposal => Ok(SpecialistProposal {
@@ -123,6 +125,7 @@ impl RoleAgentExecutor for StubBackendExecutor {
                     "# Contract Revision Proposal\nAdd `version: string` to GET /api/health."
                         .into(),
                 ),
+                frontend_evidence: None,
             }),
         }
     }

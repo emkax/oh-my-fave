@@ -7,13 +7,14 @@ use chrono::Utc;
 use harness_core::{
     ArtifactId, ArtifactStore, Capability, CommandExecutionEvidence, ContractSchema, GitSha,
     Handoff, HandoffOutcome, HarnessError, PlanRevision, ProjectId, PutArtifactRequest, Result,
-    Role, RunId, SafePathPattern, SessionId, Ticket, TicketStatus, validate_against_schema,
+    Role, RunId, SafePathPattern, SessionId, Sha256Digest, Ticket, TicketStatus,
+    validate_against_schema,
 };
 use harness_policy::DefaultPolicyEngine;
 use harness_store::{LocalArtifactStore, SqliteStore};
 use harness_workspace::{
     AcquireWorktreeRequest, CommandBroker, CommandOutput, CommandProfile, ExecutionBoundary,
-    FsBroker, SessionIdentity, WorktreeHandle, WorktreeManager,
+    FsBroker, SessionIdentity, WorktreeHandle, WorktreeManager, resolve_confined_path,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -128,6 +129,60 @@ impl<'a> SpecialistToolkit<'a> {
     pub fn recorded_artifacts(&self) -> &[ArtifactId] {
         &self.recorded_artifacts
     }
+
+    pub fn store_screenshot_evidence(
+        &mut self,
+        relative_path: &str,
+        png_bytes: &[u8],
+    ) -> Result<ScreenshotEvidenceClaim> {
+        if self.role != Role::FrontEnd {
+            return Err(HarnessError::PolicyDenied(format!(
+                "only FrontEnd may store UI screenshot evidence (got {})",
+                self.role
+            )));
+        }
+        let art = poll_immediate(self.artifacts.put_bytes(PutArtifactRequest {
+            project_id: self.project_id,
+            owner_role: self.role,
+            run_id: self.run_id,
+            relative_path,
+            media_type: "image/png",
+            provenance: "frontend-browser-preview",
+            bytes: png_bytes,
+        }))?;
+        self.recorded_artifacts.push(art.id.clone());
+        Ok(ScreenshotEvidenceClaim {
+            artifact_id: art.id,
+            expected_sha256: art.sha256,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UiStateChecklist {
+    pub loading: bool,
+    pub empty: bool,
+    pub error: bool,
+    pub success: bool,
+    pub accessibility_checked: bool,
+}
+
+impl UiStateChecklist {
+    pub fn all_required_covered(&self) -> bool {
+        self.loading && self.empty && self.error && self.success
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreenshotEvidenceClaim {
+    pub artifact_id: ArtifactId,
+    pub expected_sha256: Sha256Digest,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FrontendEvidence {
+    pub ui_states: UiStateChecklist,
+    pub screenshots: Vec<ScreenshotEvidenceClaim>,
 }
 
 /// Output produced by an executor (either structured handoff JSON Value or raw proposal).
@@ -135,6 +190,17 @@ impl<'a> SpecialistToolkit<'a> {
 pub struct SpecialistProposal {
     pub raw_handoff_json: Value,
     pub contract_revision_proposal: Option<String>,
+    pub frontend_evidence: Option<FrontendEvidence>,
+}
+
+impl SpecialistProposal {
+    pub fn with_handoff(raw_handoff_json: Value) -> Self {
+        Self {
+            raw_handoff_json,
+            contract_revision_proposal: None,
+            frontend_evidence: None,
+        }
+    }
 }
 
 /// Abstraction over real Pi RPC role session execution vs deterministic fixture executors.
@@ -194,6 +260,31 @@ impl<E: RoleAgentExecutor> BackendRunner<E> {
             )));
         }
         execute_specialist_ticket(Role::BackEnd, &*self.executor, ctx, ticket, plan)
+    }
+}
+
+pub struct FrontendRunner<E: RoleAgentExecutor> {
+    executor: Arc<E>,
+}
+
+impl<E: RoleAgentExecutor> FrontendRunner<E> {
+    pub fn new(executor: Arc<E>) -> Self {
+        Self { executor }
+    }
+
+    pub fn run(
+        &self,
+        ctx: &SpecialistContext<'_>,
+        ticket: &Ticket,
+        plan: &PlanRevision,
+    ) -> Result<SpecialistRunOutcome> {
+        if ticket.role != Role::FrontEnd {
+            return Err(HarnessError::PolicyDenied(format!(
+                "FrontendRunner cannot execute ticket {} owned by {}",
+                ticket.id, ticket.role
+            )));
+        }
+        execute_specialist_ticket(Role::FrontEnd, &*self.executor, ctx, ticket, plan)
     }
 }
 
@@ -284,6 +375,32 @@ fn run_inside_worktree<E: RoleAgentExecutor + ?Sized>(
         recorded_evidence: Vec::new(),
         recorded_artifacts: Vec::new(),
     };
+
+    if role == Role::FrontEnd {
+        for contract_ref in &ticket.contract_refs {
+            let resolved =
+                resolve_confined_path(&handle.worktree_path, contract_ref).inspect_err(|_| {
+                    let _ = ctx.store.transition_ticket_cas(
+                        ctx.project_id,
+                        &ticket.id,
+                        stored_ticket.revision,
+                        TicketStatus::Blocked,
+                    );
+                })?;
+            if !resolved.is_file() {
+                let _ = ctx.store.transition_ticket_cas(
+                    ctx.project_id,
+                    &ticket.id,
+                    stored_ticket.revision,
+                    TicketStatus::Blocked,
+                );
+                return Err(HarnessError::StateConflict(format!(
+                    "frontend ticket {} blocked: missing agreed API contract '{}'",
+                    ticket.id, contract_ref
+                )));
+            }
+        }
+    }
 
     let proposal = match executor.execute_ticket(ticket, plan, &mut toolkit, &handle.worktree_path)
     {
@@ -380,6 +497,9 @@ fn run_inside_worktree<E: RoleAgentExecutor + ?Sized>(
             let _ = ctx
                 .store
                 .get_artifact_ref(ctx.project_id, &ev.log_artifact_id)?;
+        }
+        if role == Role::FrontEnd {
+            verify_frontend_evidence(ctx, &handoff, proposal.frontend_evidence.as_ref())?;
         }
     }
 
@@ -510,4 +630,49 @@ fn commit_worktree_changes(
         .output()
         .map_err(|e| HarnessError::Io(format!("git rev-parse HEAD: {e}")))?;
     GitSha::new(String::from_utf8_lossy(&rev.stdout).trim())
+}
+
+fn verify_frontend_evidence(
+    ctx: &SpecialistContext<'_>,
+    handoff: &Handoff,
+    evidence: Option<&FrontendEvidence>,
+) -> Result<()> {
+    let ev = evidence.ok_or_else(|| {
+        HarnessError::Validation(format!(
+            "frontend ticket {} requires UiStateChecklist and verified evidence",
+            handoff.ticket_id
+        ))
+    })?;
+    if !ev.ui_states.all_required_covered() {
+        return Err(HarnessError::Validation(format!(
+            "frontend ticket {} must cover loading, empty, error, and success UI states",
+            handoff.ticket_id
+        )));
+    }
+    for claim in &ev.screenshots {
+        if !handoff.artifact_ids.contains(&claim.artifact_id) {
+            return Err(HarnessError::Validation(format!(
+                "screenshot claim {} missing from handoff.artifact_ids",
+                claim.artifact_id
+            )));
+        }
+        let meta = ctx
+            .store
+            .get_artifact_ref(ctx.project_id, &claim.artifact_id)?;
+        if meta.owner_role != Role::FrontEnd {
+            return Err(HarnessError::PolicyDenied(format!(
+                "screenshot artifact {} not owned by FrontEnd",
+                claim.artifact_id
+            )));
+        }
+        let bytes = poll_immediate(ctx.artifacts.get_bytes(ctx.project_id, &claim.artifact_id))?;
+        let actual_sha = Sha256Digest::from_bytes(&bytes);
+        if actual_sha != claim.expected_sha256 {
+            return Err(HarnessError::Validation(format!(
+                "screenshot {} digest mismatch: expected {}, actual {actual_sha}",
+                claim.artifact_id, claim.expected_sha256
+            )));
+        }
+    }
+    Ok(())
 }

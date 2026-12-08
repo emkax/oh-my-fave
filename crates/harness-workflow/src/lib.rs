@@ -19,6 +19,7 @@ pub use pm::{
     render_pm_artifacts,
 };
 pub use specialists::{
-    BackendRunner, RoleAgentExecutor, SpecialistContext, SpecialistProposal, SpecialistRunOutcome,
-    SpecialistToolkit,
+    BackendRunner, FrontendEvidence, FrontendRunner, RoleAgentExecutor, ScreenshotEvidenceClaim,
+    SpecialistContext, SpecialistProposal, SpecialistRunOutcome, SpecialistToolkit,
+    UiStateChecklist,
 };

@@ -338,6 +338,27 @@ impl PiRpcClient {
         Ok(())
     }
 
+    /// Sends a one-way `extension_ui_response` frame (no RPC response is emitted by Pi).
+    pub async fn send_raw_line(&self, payload: Value) -> Result<()> {
+        let mut encoded = serde_json::to_vec(&payload)
+            .map_err(|e| HarnessError::Validation(format!("serialize RPC frame: {e}")))?;
+        encoded.push(b'\n');
+
+        let mut stdin_guard = self.stdin.lock().await;
+        let Some(stdin) = stdin_guard.as_mut() else {
+            return Err(HarnessError::Runtime("Pi stdin already closed".into()));
+        };
+        stdin
+            .write_all(&encoded)
+            .await
+            .map_err(|e| HarnessError::Runtime(format!("write Pi stdin: {e}")))?;
+        stdin
+            .flush()
+            .await
+            .map_err(|e| HarnessError::Runtime(format!("flush Pi stdin: {e}")))?;
+        Ok(())
+    }
+
     /// Subscribes BEFORE dispatching prompt, verifies acceptance, and waits for `agent_settled`.
     pub async fn prompt_and_settle(
         &self,

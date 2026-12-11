@@ -19,15 +19,19 @@ use harness_core::{
     ApprovalId, ApprovalRecord, HarnessError, ProjectId, Result, Role, RunId, RunStatus, SessionId,
     Sha256Digest, Ticket,
 };
-use harness_mcp::{McpBackend, McpGateway, McpRegistry};
-use harness_pi::{GatewayHttpServer, PINNED_PI_VERSION, RoleSessionFactory};
+use harness_mcp::{McpGateway, McpRegistry};
+use harness_pi::{GatewayHttpServer, PINNED_PI_VERSION, RoleSessionFactory, WorkflowGatewayHooks};
 use harness_policy::{DefaultPolicyEngine, Redactor, RoleProfile};
 use harness_store::{ProjectRecord, RunRecord, SqliteStore};
-use harness_workspace::IsolationProbe;
+use harness_workflow::{
+    NativeWorkflowEngine, WorkflowCatalog, WorkflowRunRecord, WorkflowRunState,
+};
+use harness_workspace::{IsolationProbe, SessionIdentity};
 use ratatui::Terminal;
 use ratatui::backend::{Backend, CrosstermBackend, TestBackend};
-use serde_json::{Value, json};
 use uuid::Uuid;
+
+use crate::workflow_bridge::{LiveWorkflowHooks, WorkspaceFsBackend};
 
 pub use read_model::{
     CancelTarget, CompactToolRecord, CriticalNotice, CriticalNoticeKind, PmRevisionDiff,
@@ -39,21 +43,13 @@ pub use views::draw_ui;
 
 const EMBEDDED_BRIDGE_TS: &str = include_str!("../../../../pi-bridge/src/harness-bridge.ts");
 
-struct InteractiveMcpBackend;
-
-impl McpBackend for InteractiveMcpBackend {
-    fn call_tool(&self, server_id: &str, tool_name: &str, arguments: &Value) -> Result<Value> {
-        Ok(json!({
-            "server": server_id,
-            "tool": tool_name,
-            "arguments": arguments,
-            "mode": "ohmyfave-interactive-gateway"
-        }))
-    }
-
-    fn read_resource(&self, server_id: &str, uri: &str) -> Result<Value> {
-        Ok(json!({ "server": server_id, "uri": uri }))
-    }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DynamicSlashCommand {
+    pub command: String,
+    pub description: String,
+    pub category: String,
+    pub is_workflow: bool,
+    pub role_eligible: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,6 +119,9 @@ pub struct TuiState {
     pub tool_events_count: usize,
     pub gate_results_count: usize,
     pub doctor: DoctorSummary,
+    pub workflows_enabled: bool,
+    pub workflow_catalog: WorkflowCatalog,
+    pub workflow_runs: Vec<WorkflowRunRecord>,
     pub read_model: TuiReadModel,
     pub status_message: String,
 }
@@ -134,6 +133,16 @@ impl TuiState {
         state_dir: &Path,
         initial_role: Option<Role>,
     ) -> Result<Self> {
+        Self::load_with_options(project_id, workspace_dir, state_dir, initial_role, true)
+    }
+
+    pub fn load_with_options(
+        project_id: &str,
+        workspace_dir: &Path,
+        state_dir: &Path,
+        initial_role: Option<Role>,
+        workflows_enabled: bool,
+    ) -> Result<Self> {
         let profiles = RoleProfile::load_embedded_defaults()?;
         let roles: Vec<RoleProfile> = Role::ALL
             .iter()
@@ -143,6 +152,7 @@ impl TuiState {
         let selected_role_idx = initial_role
             .and_then(|target| roles.iter().position(|p| p.role == target))
             .unwrap_or(0);
+        let workflow_catalog = WorkflowCatalog::load_embedded_defaults()?;
 
         let mut state = Self {
             project_id: project_id.to_string(),
@@ -157,9 +167,12 @@ impl TuiState {
             tool_events_count: 0,
             gate_results_count: 0,
             doctor: probe_doctor(workspace_dir),
+            workflows_enabled,
+            workflow_catalog,
+            workflow_runs: Vec::new(),
             read_model: TuiReadModel::default(),
             status_message:
-                "Ready. Press Enter to launch guarded interactive Pi or 'o' for offline preview."
+                "Ready. Press Enter to launch guarded interactive Pi, '/' for workflows/commands, or 'o' for offline preview."
                     .into(),
         };
         state.refresh_store()?;
@@ -196,7 +209,290 @@ impl TuiState {
                 .sum();
         }
         self.doctor = probe_doctor(&self.workspace_dir);
+        let role = self
+            .selected_role()
+            .map(|r| r.role)
+            .unwrap_or(Role::GodMode);
+        if let Ok(pid) = ProjectId::new(&self.project_id)
+            && let Ok(engine) =
+                NativeWorkflowEngine::new(pid, &self.workspace_dir, &self.state_dir, role)
+        {
+            self.workflow_runs = engine.list_runs().unwrap_or_default();
+        }
         Ok(())
+    }
+
+    pub fn filtered_all_slash_commands(&self) -> Vec<DynamicSlashCommand> {
+        let raw = self.read_model.slash_filter.trim();
+        let cmd_token = raw
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .trim_start_matches('/')
+            .to_ascii_lowercase();
+        let active_role = self
+            .selected_role()
+            .map(|r| r.role)
+            .unwrap_or(Role::GodMode);
+
+        let mut out = Vec::new();
+        for entry in SLASH_COMMANDS {
+            let cmd_lower = entry.command.to_ascii_lowercase();
+            let desc_lower = entry.description.to_ascii_lowercase();
+            if cmd_token.is_empty()
+                || cmd_lower.contains(&cmd_token)
+                || desc_lower.contains(&cmd_token)
+            {
+                out.push(DynamicSlashCommand {
+                    command: entry.command.to_string(),
+                    description: entry.description.to_string(),
+                    category: "tui".to_string(),
+                    is_workflow: false,
+                    role_eligible: true,
+                });
+            }
+        }
+
+        if self.workflows_enabled {
+            for wf in self.workflow_catalog.entries() {
+                let slash = format!("/{}", wf.resolved_command);
+                let eligible = wf.definition.eligible_roles.contains(&active_role);
+                let role_tag = if eligible { "ok" } else { "role-locked" };
+                let hint = if wf.definition.argument_hint.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {}", wf.definition.argument_hint)
+                };
+                if cmd_token.is_empty()
+                    || wf
+                        .resolved_command
+                        .to_ascii_lowercase()
+                        .contains(&cmd_token)
+                    || wf
+                        .definition
+                        .summary
+                        .to_ascii_lowercase()
+                        .contains(&cmd_token)
+                    || wf.definition.aliases.iter().any(|a| a.contains(&cmd_token))
+                {
+                    out.push(DynamicSlashCommand {
+                        command: slash,
+                        description: format!(
+                            "[{}:{}|{}] {}{}",
+                            wf.definition.wf_id,
+                            role_tag,
+                            wf.definition.category,
+                            wf.definition.summary,
+                            if hint.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" (args:{hint})")
+                            }
+                        ),
+                        category: wf.definition.category.clone(),
+                        is_workflow: true,
+                        role_eligible: eligible,
+                    });
+                }
+            }
+            for ctrl in [
+                ("/workflows", "List all bundled native workflows"),
+                (
+                    "/workflow-status",
+                    "Show latest or targeted workflow run status",
+                ),
+                (
+                    "/workflow-approve",
+                    "Approve a waiting workflow run (arg: <run-id>)",
+                ),
+                (
+                    "/workflow-resume",
+                    "Resume a waiting or interrupted workflow run (arg: <run-id>)",
+                ),
+                (
+                    "/workflow-cancel",
+                    "Cancel a workflow run cleanly (arg: <run-id>)",
+                ),
+            ] {
+                if cmd_token.is_empty()
+                    || ctrl.0.contains(&cmd_token)
+                    || ctrl.1.to_ascii_lowercase().contains(&cmd_token)
+                {
+                    out.push(DynamicSlashCommand {
+                        command: ctrl.0.to_string(),
+                        description: ctrl.1.to_string(),
+                        category: "workflow-control".to_string(),
+                        is_workflow: true,
+                        role_eligible: true,
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    pub fn execute_slash_input(&mut self, raw_input: &str) -> Result<bool> {
+        let trimmed = raw_input.trim().trim_start_matches('/');
+        let mut parts = trimmed.splitn(2, char::is_whitespace);
+        let typed_cmd = parts.next().unwrap_or("").trim();
+        let args = parts.next().unwrap_or("").trim();
+
+        let matched = self
+            .filtered_all_slash_commands()
+            .into_iter()
+            .find(|c| c.command.trim_start_matches('/') == typed_cmd)
+            .or_else(|| self.filtered_all_slash_commands().into_iter().next());
+
+        let Some(entry) = matched else {
+            return Ok(false);
+        };
+
+        match entry.command.as_str() {
+            "/approve" => {
+                if let Some(waiting) = self
+                    .workflow_runs
+                    .iter()
+                    .find(|r| r.state == WorkflowRunState::WaitingApproval)
+                    .cloned()
+                {
+                    let role = self
+                        .selected_role()
+                        .map(|r| r.role)
+                        .unwrap_or(Role::GodMode);
+                    let pid = ProjectId::new(&self.project_id)?;
+                    let engine =
+                        NativeWorkflowEngine::new(pid, &self.workspace_dir, &self.state_dir, role)?;
+                    let approved = engine.approve_run(&waiting.run_id)?;
+                    self.refresh_store()?;
+                    self.status_message = approved.summary;
+                } else {
+                    self.record_operator_approval()?;
+                }
+            }
+            "/inspect" => self.active_tab = TuiTab::ContextTools,
+            "/god" => self.active_tab = TuiTab::GodModeQa,
+            "/recover" => {
+                self.read_model.recovery = RecoveryState::Healthy;
+                self.status_message = "Recovery state acknowledged cleanly.".into();
+            }
+            "/quit" => return Ok(true),
+            "/workflows" => {
+                self.active_tab = TuiTab::Launcher;
+                self.status_message = format!(
+                    "Loaded {} native workflows (role: {}).",
+                    self.workflow_catalog.entries().len(),
+                    self.selected_role()
+                        .map(|r| r.role.as_str())
+                        .unwrap_or("god-mode")
+                );
+            }
+            "/workflow-status" => {
+                self.refresh_store()?;
+                self.active_tab = TuiTab::DagTickets;
+                self.status_message = self
+                    .workflow_runs
+                    .first()
+                    .map(|r| format!("{} [{:?}]: {}", r.run_id, r.state, r.summary))
+                    .unwrap_or_else(|| "No native workflow runs recorded yet.".into());
+            }
+            "/workflow-approve" => {
+                let target_id = if !args.is_empty() {
+                    args.to_string()
+                } else if let Some(waiting) = self
+                    .workflow_runs
+                    .iter()
+                    .find(|r| r.state == WorkflowRunState::WaitingApproval)
+                {
+                    waiting.run_id.clone()
+                } else {
+                    self.status_message = "No waiting workflow run found to approve.".into();
+                    return Ok(false);
+                };
+                let role = self
+                    .selected_role()
+                    .map(|r| r.role)
+                    .unwrap_or(Role::GodMode);
+                let engine = NativeWorkflowEngine::new(
+                    ProjectId::new(&self.project_id)?,
+                    &self.workspace_dir,
+                    &self.state_dir,
+                    role,
+                )?;
+                let rec = engine.approve_run(&target_id)?;
+                self.refresh_store()?;
+                self.active_tab = TuiTab::DagTickets;
+                self.status_message = rec.summary;
+            }
+            "/workflow-resume" => {
+                let target_id = if !args.is_empty() {
+                    args.to_string()
+                } else if let Some(latest) = self.workflow_runs.first() {
+                    latest.run_id.clone()
+                } else {
+                    self.status_message = "No workflow run found to resume.".into();
+                    return Ok(false);
+                };
+                let role = self
+                    .selected_role()
+                    .map(|r| r.role)
+                    .unwrap_or(Role::GodMode);
+                let engine = NativeWorkflowEngine::new(
+                    ProjectId::new(&self.project_id)?,
+                    &self.workspace_dir,
+                    &self.state_dir,
+                    role,
+                )?;
+                let rec = engine.resume_run(&target_id)?;
+                self.refresh_store()?;
+                self.active_tab = TuiTab::DagTickets;
+                self.status_message = rec.summary;
+            }
+            "/workflow-cancel" => {
+                let target_id = if !args.is_empty() {
+                    args.to_string()
+                } else if let Some(latest) = self.workflow_runs.first() {
+                    latest.run_id.clone()
+                } else {
+                    self.status_message = "No workflow run found to cancel.".into();
+                    return Ok(false);
+                };
+                let role = self
+                    .selected_role()
+                    .map(|r| r.role)
+                    .unwrap_or(Role::GodMode);
+                let engine = NativeWorkflowEngine::new(
+                    ProjectId::new(&self.project_id)?,
+                    &self.workspace_dir,
+                    &self.state_dir,
+                    role,
+                )?;
+                let rec = engine.cancel_run(&target_id, "cancelled via TUI slash palette")?;
+                self.refresh_store()?;
+                self.active_tab = TuiTab::DagTickets;
+                self.status_message = rec.summary;
+            }
+            cmd if entry.is_workflow => {
+                let role = self
+                    .selected_role()
+                    .map(|r| r.role)
+                    .unwrap_or(Role::GodMode);
+                let engine = NativeWorkflowEngine::new(
+                    ProjectId::new(&self.project_id)?,
+                    &self.workspace_dir,
+                    &self.state_dir,
+                    role,
+                )?;
+                let req_id = format!("req-tui-{}", &Uuid::new_v4().simple().to_string()[..8]);
+                let rec = engine.request_run(cmd, args, &req_id)?;
+                self.refresh_store()?;
+                self.active_tab = TuiTab::DagTickets;
+                self.status_message = format!("{} [{:?}]: {}", rec.run_id, rec.state, rec.summary);
+            }
+            cmd => {
+                self.status_message = format!("Slash command queued: {cmd}");
+            }
+        }
+        Ok(false)
     }
 
     pub fn selected_role(&self) -> Option<&RoleProfile> {
@@ -368,7 +664,31 @@ pub fn run_smoke_render_with_mode(
     role: Option<Role>,
     runtime_mode: &str,
 ) -> Result<()> {
-    let mut state = TuiState::load(project_id, workspace_dir, state_dir, role)?;
+    run_smoke_render_with_options(
+        project_id,
+        workspace_dir,
+        state_dir,
+        role,
+        runtime_mode,
+        true,
+    )
+}
+
+pub fn run_smoke_render_with_options(
+    project_id: &str,
+    workspace_dir: &Path,
+    state_dir: &Path,
+    role: Option<Role>,
+    runtime_mode: &str,
+    workflows_enabled: bool,
+) -> Result<()> {
+    let mut state = TuiState::load_with_options(
+        project_id,
+        workspace_dir,
+        state_dir,
+        role,
+        workflows_enabled,
+    )?;
     state.read_model.runtime_mode = runtime_mode.to_string();
     for tab in TuiTab::ALL {
         state.active_tab = tab;
@@ -389,12 +709,13 @@ pub fn run_tui(
     state_dir: &Path,
     initial_role: Option<Role>,
 ) -> Result<()> {
-    run_tui_with_mode(
+    run_tui_with_options(
         project_id,
         workspace_dir,
         state_dir,
         initial_role,
         "specialized",
+        true,
     )
 }
 
@@ -405,6 +726,24 @@ pub fn run_tui_with_mode(
     initial_role: Option<Role>,
     runtime_mode: &str,
 ) -> Result<()> {
+    run_tui_with_options(
+        project_id,
+        workspace_dir,
+        state_dir,
+        initial_role,
+        runtime_mode,
+        true,
+    )
+}
+
+pub fn run_tui_with_options(
+    project_id: &str,
+    workspace_dir: &Path,
+    state_dir: &Path,
+    initial_role: Option<Role>,
+    runtime_mode: &str,
+    workflows_enabled: bool,
+) -> Result<()> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return Err(HarnessError::Validation(
             "OhMyFAVE interactive TUI requires a TTY; pass `--smoke-render` or a subcommand (`doctor`, `plan`, `run`)"
@@ -412,7 +751,13 @@ pub fn run_tui_with_mode(
         ));
     }
 
-    let mut state = TuiState::load(project_id, workspace_dir, state_dir, initial_role)?;
+    let mut state = TuiState::load_with_options(
+        project_id,
+        workspace_dir,
+        state_dir,
+        initial_role,
+        workflows_enabled,
+    )?;
     state.read_model.runtime_mode = runtime_mode.to_string();
     enable_raw_mode().map_err(|e| HarnessError::Io(e.to_string()))?;
     let mut stdout = io::stdout();
@@ -467,29 +812,15 @@ fn run_event_loop<B: Backend + io::Write>(
                         state.read_model.slash_filter.pop();
                     }
                     KeyCode::Enter => {
-                        let first_cmd = state
-                            .read_model
-                            .filtered_slash_commands()
-                            .first()
-                            .map(|c| c.command);
+                        let raw_filter = state.read_model.slash_filter.clone();
                         state.read_model.slash_palette_open = false;
                         state.read_model.slash_filter.clear();
-                        match first_cmd {
-                            Some("/approve") => {
-                                let _ = state.record_operator_approval();
+                        match state.execute_slash_input(&raw_filter) {
+                            Ok(true) => break,
+                            Ok(false) => {}
+                            Err(err) => {
+                                state.status_message = format!("Slash command error: {err}");
                             }
-                            Some("/inspect") => state.active_tab = TuiTab::ContextTools,
-                            Some("/god") => state.active_tab = TuiTab::GodModeQa,
-                            Some("/recover") => {
-                                state.read_model.recovery = RecoveryState::Healthy;
-                                state.status_message =
-                                    "Recovery state acknowledged cleanly.".into();
-                            }
-                            Some("/quit") => break,
-                            Some(cmd) => {
-                                state.status_message = format!("Slash command queued: {cmd}");
-                            }
-                            None => {}
                         }
                     }
                     KeyCode::Char(ch) => {
@@ -580,7 +911,6 @@ fn preview_guarded_session(state: &TuiState, role_profile: &RoleProfile) -> Resu
     let bridge_path = ensure_bridge_file(&state.state_dir)?;
     let policy = DefaultPolicyEngine::with_defaults()?;
     let registry = McpRegistry::load_embedded_defaults()?;
-    let gateway = McpGateway::new(registry, policy, InteractiveMcpBackend, Redactor::new());
     let skills = load_skills_for_workspace(&state.workspace_dir)?;
     let pid = ProjectId::new(&state.project_id)?;
     let run_id = RunId::new(format!(
@@ -591,6 +921,18 @@ fn preview_guarded_session(state: &TuiState, role_profile: &RoleProfile) -> Resu
         "sess-{}",
         &Uuid::new_v4().simple().to_string()[..8]
     ))?;
+    let backend = WorkspaceFsBackend::new(
+        &state.workspace_dir,
+        SessionIdentity {
+            project_id: pid.clone(),
+            run_id: run_id.clone(),
+            session_id: session_id.clone(),
+            role: role_profile.role,
+            ticket_id: None,
+            policy_revision: 0,
+        },
+    )?;
+    let gateway = McpGateway::new(registry, policy, backend, Redactor::new());
 
     let factory = RoleSessionFactory::new(&bridge_path)?;
     let (mat, _tok) = factory.materialize_session(
@@ -656,18 +998,29 @@ fn launch_interactive_pi(state: &TuiState, role_profile: &RoleProfile) -> Result
     let outcome = rt.block_on(async {
         let policy = DefaultPolicyEngine::with_defaults()?;
         let registry = McpRegistry::load_embedded_defaults()?;
-        let gateway = Arc::new(McpGateway::new(
-            registry.clone(),
-            policy,
-            InteractiveMcpBackend,
-            Redactor::new(),
-        ));
-        let registry_arc = Arc::new(registry);
         let skills = load_skills_for_workspace(&state.workspace_dir)?;
         let session_id = SessionId::new(format!(
             "sess-{}",
             &Uuid::new_v4().simple().to_string()[..8]
         ))?;
+        let backend = WorkspaceFsBackend::new(
+            &state.workspace_dir,
+            SessionIdentity {
+                project_id: pid.clone(),
+                run_id: run_id.clone(),
+                session_id: session_id.clone(),
+                role: role_profile.role,
+                ticket_id: None,
+                policy_revision: 0,
+            },
+        )?;
+        let gateway = Arc::new(McpGateway::new(
+            registry.clone(),
+            policy,
+            backend,
+            Redactor::new(),
+        ));
+        let registry_arc = Arc::new(registry);
 
         let factory = RoleSessionFactory::new(&bridge_path)?;
         let (mat, token) = factory.materialize_session(
@@ -685,7 +1038,35 @@ fn launch_interactive_pi(state: &TuiState, role_profile: &RoleProfile) -> Result
             Vec::new(),
         )?;
 
-        let server = GatewayHttpServer::start(gateway, registry_arc, token.clone()).await?;
+        let (workflow_hooks, catalog_path): (
+            Option<Arc<dyn WorkflowGatewayHooks>>,
+            Option<PathBuf>,
+        ) = if state.workflows_enabled {
+            let wf_engine = NativeWorkflowEngine::new(
+                pid.clone(),
+                &state.workspace_dir,
+                &state.state_dir,
+                role_profile.role,
+            )?;
+            let cat_path = mat.agent_dir.join("workflow-catalog.json");
+            let cat_bytes = serde_json::to_vec_pretty(&wf_engine.catalog_json())
+                .map_err(|e| HarnessError::Validation(e.to_string()))?;
+            fs::write(&cat_path, cat_bytes)
+                .map_err(|e| HarnessError::Io(format!("write workflow-catalog.json: {e}")))?;
+            let hooks: Arc<dyn WorkflowGatewayHooks> = Arc::new(LiveWorkflowHooks::new(wf_engine));
+            (Some(hooks), Some(cat_path))
+        } else {
+            (None, None)
+        };
+
+        let server = GatewayHttpServer::start_with_extensions(
+            gateway,
+            registry_arc,
+            token.clone(),
+            None,
+            workflow_hooks,
+        )
+        .await?;
         let gateway_url = server.base_url();
 
         let mut interactive_args: Vec<String> = Vec::new();
@@ -712,6 +1093,9 @@ fn launch_interactive_pi(state: &TuiState, role_profile: &RoleProfile) -> Result
             .stdin(Stdio::inherit())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit());
+        if let Some(ref cp) = catalog_path {
+            cmd.env("HARNESS_WORKFLOW_CATALOG_PATH", cp);
+        }
 
         let status = cmd
             .status()

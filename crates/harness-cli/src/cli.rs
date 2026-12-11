@@ -15,10 +15,11 @@ use harness_pi::PINNED_PI_VERSION;
 use harness_policy::{CostEstimate, CustomRoleSpec, DefaultPolicyEngine, Redactor, RoleProfile};
 use harness_store::{ProjectRecord, RunRecord, SqliteStore};
 use harness_workflow::{
-    DEFAULT_MAX_INTAKE_FILE_BYTES, DeterministicFixturePmGenerator, ExecutionMode, RunReport,
-    RunReportParams, TemplateRegistry, approve_plan_revision, generate_validated_pm_payload,
-    init_to_create_workspace, inspect_to_create, instantiate_plan_from_template,
-    reconcile_after_crash, render_pm_artifacts, store_validated_draft_plan,
+    DEFAULT_MAX_INTAKE_FILE_BYTES, DeterministicFixturePmGenerator, ExecutionMode,
+    NativeWorkflowEngine, RunReport, RunReportParams, TemplateRegistry, WorkflowCatalog,
+    approve_plan_revision, generate_validated_pm_payload, init_to_create_workspace,
+    inspect_to_create, instantiate_plan_from_template, reconcile_after_crash, render_pm_artifacts,
+    store_validated_draft_plan,
 };
 use harness_workspace::IsolationProbe;
 use serde_json::{Value, json};
@@ -39,6 +40,25 @@ impl RuntimeModeArg {
             Self::Specialized => "specialized",
             Self::LegacyRpc => "legacy-rpc",
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum WorkflowsModeArg {
+    Enabled,
+    Disabled,
+}
+
+impl WorkflowsModeArg {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Enabled => "enabled",
+            Self::Disabled => "disabled",
+        }
+    }
+
+    pub fn is_enabled(self) -> bool {
+        matches!(self, Self::Enabled)
     }
 }
 
@@ -69,6 +89,10 @@ struct Cli {
     #[arg(long, global = true, value_enum)]
     runtime_mode: Option<RuntimeModeArg>,
 
+    /// Bundled native workflow command registration mode (`disabled` cleanly opts out while keeping policy)
+    #[arg(long, global = true, value_enum)]
+    workflows_mode: Option<WorkflowsModeArg>,
+
     #[command(subcommand)]
     command: Option<Commands>,
 }
@@ -81,6 +105,16 @@ impl Cli {
         match std::env::var("OHMYFAVE_RUNTIME_MODE").ok().as_deref() {
             Some("legacy-rpc" | "legacy_rpc") => RuntimeModeArg::LegacyRpc,
             _ => RuntimeModeArg::Specialized,
+        }
+    }
+
+    fn effective_workflows_mode(&self) -> WorkflowsModeArg {
+        if let Some(m) = self.workflows_mode {
+            return m;
+        }
+        match std::env::var("OHMYFAVE_WORKFLOWS_MODE").ok().as_deref() {
+            Some("disabled" | "off" | "false" | "0") => WorkflowsModeArg::Disabled,
+            _ => WorkflowsModeArg::Enabled,
         }
     }
 }
@@ -167,6 +201,64 @@ enum Commands {
     Templates {
         #[command(subcommand)]
         sub: TemplatesCmd,
+    },
+    /// Discover, inspect, run, approve, resume, or cancel bundled Pi workflows
+    Workflows {
+        #[command(subcommand)]
+        sub: WorkflowsCmd,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum WorkflowsCmd {
+    /// List all bundled native engineering workflows and aliases
+    List {
+        #[arg(long)]
+        role: Option<String>,
+    },
+    /// Inspect full specification, stages, approvals, and artifacts for a workflow command
+    Inspect { name: String },
+    /// Execute a bundled native workflow command through the Rust control plane
+    Run {
+        command: String,
+        #[arg(trailing_var_arg = true)]
+        args: Vec<String>,
+        #[arg(long)]
+        role: Option<String>,
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+        #[arg(long)]
+        request_id: Option<String>,
+    },
+    /// Check status of latest or specific native workflow run
+    Status {
+        run_id: Option<String>,
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+    },
+    /// Record explicit operator approval for a workflow run in waiting_approval state
+    Approve {
+        run_id: String,
+        #[arg(long)]
+        role: Option<String>,
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+    },
+    /// Resume an interrupted or paused workflow run after workspace revision check
+    Resume {
+        run_id: String,
+        #[arg(long)]
+        role: Option<String>,
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+    },
+    /// Cancel a workflow run cleanly
+    Cancel {
+        run_id: String,
+        #[arg(long, default_value = "cancelled by operator CLI")]
+        reason: String,
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
     },
 }
 
@@ -451,12 +543,13 @@ fn run_cli(cli: &Cli) -> Result<()> {
     match &cli.command {
         None => {
             if !cli.json && io::stdin().is_terminal() && io::stdout().is_terminal() {
-                tui::run_tui_with_mode(
+                tui::run_tui_with_options(
                     &cli.project,
                     Path::new("."),
                     &cli.state_dir,
                     None,
                     cli.effective_runtime_mode().as_str(),
+                    cli.effective_workflows_mode().is_enabled(),
                 )
             } else {
                 use clap::CommandFactory;
@@ -473,35 +566,47 @@ fn run_cli(cli: &Cli) -> Result<()> {
         }) => {
             let parsed_role = role.as_deref().map(str::parse::<Role>).transpose()?;
             let mode_str = cli.effective_runtime_mode().as_str();
+            let wf_enabled = cli.effective_workflows_mode().is_enabled();
             if *smoke_render {
-                tui::run_smoke_render_with_mode(
+                tui::run_smoke_render_with_options(
                     &cli.project,
                     dir,
                     &cli.state_dir,
                     parsed_role,
                     mode_str,
+                    wf_enabled,
                 )
             } else {
-                tui::run_tui_with_mode(&cli.project, dir, &cli.state_dir, parsed_role, mode_str)
+                tui::run_tui_with_options(
+                    &cli.project,
+                    dir,
+                    &cli.state_dir,
+                    parsed_role,
+                    mode_str,
+                    wf_enabled,
+                )
             }
         }
         Some(Commands::Version) => {
             let mode_str = cli.effective_runtime_mode().as_str();
+            let wf_mode = cli.effective_workflows_mode();
             let val = json!({
                 "name": "OhMyFAVE",
                 "harness": env!("CARGO_PKG_VERSION"),
                 "pinned_pi_version": PINNED_PI_VERSION,
                 "runtime_mode": mode_str,
+                "workflows_mode": wf_mode.as_str(),
                 "schema_version": 1,
             });
             emit_output(
                 cli.json,
                 &val,
                 &format!(
-                    "OhMyFAVE {} (pinned Pi {}, mode={})",
+                    "OhMyFAVE {} (pinned Pi {}, mode={}, workflows={})",
                     env!("CARGO_PKG_VERSION"),
                     PINNED_PI_VERSION,
-                    mode_str
+                    mode_str,
+                    wf_mode.as_str()
                 ),
             );
             Ok(())
@@ -546,10 +651,20 @@ fn run_cli(cli: &Cli) -> Result<()> {
                 || std::env::var_os("OPENAI_API_KEY").is_some();
 
             let mode_str = cli.effective_runtime_mode().as_str();
+            let wf_mode = cli.effective_workflows_mode();
+            let workflow_count = if wf_mode.is_enabled() {
+                WorkflowCatalog::load_embedded_defaults()
+                    .map(|c| c.entries().len())
+                    .unwrap_or(0)
+            } else {
+                0
+            };
             let val = json!({
                 "git": { "ok": git_ok, "detail": git_detail },
                 "pi": { "pinned": PINNED_PI_VERSION, "matches_pinned": pi_ok, "detail": pi_detail },
                 "runtime_mode": mode_str,
+                "workflows_mode": wf_mode.as_str(),
+                "workflow_count": workflow_count,
                 "isolation": { "kind": format!("{:?}", isolation.kind), "verified": isolation.verified, "detail": isolation.detail },
                 "store_ok": store_ok,
                 "roles_loaded": profiles.len(),
@@ -562,7 +677,8 @@ fn run_cli(cli: &Cli) -> Result<()> {
                 "live_network_mode": if github_token_present && llm_creds_present { "available" } else { "offline-mock-only" },
             });
             let human = format!(
-                "Doctor Report:\n- Git: {git_detail} (ok={git_ok})\n- Pi (pinned {PINNED_PI_VERSION}): {pi_detail} (ok={pi_ok}) | mode={mode_str}\n- Isolation: {:?} (verified={})\n- SQLite Store: ok={store_ok}\n- Roles: {}, MCP servers: {}, Skills: {skills_count}\n- Credentials present (values hidden): github_token={github_token_present}, llm_api_key={llm_creds_present}",
+                "Doctor Report:\n- Git: {git_detail} (ok={git_ok})\n- Pi (pinned {PINNED_PI_VERSION}): {pi_detail} (ok={pi_ok}) | mode={mode_str} | workflows={} ({workflow_count})\n- Isolation: {:?} (verified={})\n- SQLite Store: ok={store_ok}\n- Roles: {}, MCP servers: {}, Skills: {skills_count}\n- Credentials present (values hidden): github_token={github_token_present}, llm_api_key={llm_creds_present}",
+                wf_mode.as_str(),
                 isolation.kind,
                 isolation.verified,
                 profiles.len(),
@@ -787,7 +903,189 @@ fn run_cli(cli: &Cli) -> Result<()> {
             format,
             out,
         }) => handle_report_cmd(cli, run_id, *format, out.as_deref()),
+        Some(Commands::Workflows { sub }) => handle_workflows_cmd(cli, sub),
     }
+}
+
+fn handle_workflows_cmd(cli: &Cli, sub: &WorkflowsCmd) -> Result<()> {
+    let wf_mode = cli.effective_workflows_mode();
+    if !wf_mode.is_enabled() && !matches!(sub, WorkflowsCmd::Status { .. }) {
+        return Err(HarnessError::PolicyDenied(
+            "native workflows are disabled (--workflows-mode disabled / OHMYFAVE_WORKFLOWS_MODE=disabled)".into(),
+        ));
+    }
+    let catalog = WorkflowCatalog::load_embedded_defaults()?;
+    match sub {
+        WorkflowsCmd::List { role } => {
+            let role_filter = role.as_deref().map(str::parse::<Role>).transpose()?;
+            let all_entries = catalog.entries();
+            let entries: Vec<_> = all_entries
+                .iter()
+                .filter(|e| {
+                    role_filter
+                        .map(|r| e.definition.eligible_roles.contains(&r))
+                        .unwrap_or(true)
+                })
+                .collect();
+            let val = json!({
+                "workflows_mode": wf_mode.as_str(),
+                "count": entries.len(),
+                "workflows": entries.iter().map(|e| json!({
+                    "id": e.definition.id,
+                    "wf_id": e.definition.wf_id,
+                    "command": e.resolved_command,
+                    "aliases": e.definition.aliases,
+                    "category": e.definition.category,
+                    "priority": format!("{:?}", e.definition.priority),
+                    "eligible_roles": e.definition.eligible_roles,
+                    "mutation_class": e.definition.mutation_class,
+                    "summary": e.definition.summary,
+                })).collect::<Vec<_>>(),
+            });
+            let mut human = format!("Bundled Native Workflows ({}):\n", entries.len());
+            for e in entries {
+                human.push_str(&format!(
+                    "- /{} [{} | {:?} | {:?}] — {}\n",
+                    e.resolved_command,
+                    e.definition.wf_id,
+                    e.definition.priority,
+                    e.definition.mutation_class,
+                    e.definition.summary
+                ));
+            }
+            emit_output(cli.json, &val, human.trim_end());
+        }
+        WorkflowsCmd::Inspect { name } => {
+            let entry = catalog.resolve_invocation(name)?;
+            let val =
+                serde_json::to_value(entry).map_err(|e| HarnessError::Validation(e.to_string()))?;
+            let human = serde_json::to_string_pretty(&val).unwrap_or_default();
+            emit_output(cli.json, &val, &human);
+        }
+        WorkflowsCmd::Run {
+            command,
+            args,
+            role,
+            dir,
+            request_id,
+        } => {
+            let entry = catalog.resolve_invocation(command)?;
+            let effective_role = if let Some(r) = role.as_deref() {
+                r.parse::<Role>()?
+            } else {
+                entry
+                    .definition
+                    .eligible_roles
+                    .first()
+                    .copied()
+                    .unwrap_or(Role::GodMode)
+            };
+            let proj = ProjectId::new(&cli.project)?;
+            let engine = NativeWorkflowEngine::new(proj, dir, &cli.state_dir, effective_role)?;
+            let req_id = request_id.clone().unwrap_or_else(|| {
+                format!("req-cli-{}", &Uuid::new_v4().simple().to_string()[..8])
+            });
+            let joined_args = args.join(" ");
+            let rec = engine.request_run(command, &joined_args, &req_id)?;
+            let val =
+                serde_json::to_value(&rec).map_err(|e| HarnessError::Validation(e.to_string()))?;
+            let human = format!(
+                "{} /{} [{:?}|{:?}] (role={}, artifacts={})\n{}",
+                rec.run_id,
+                rec.resolved_command,
+                rec.state,
+                rec.verdict,
+                rec.effective_role,
+                rec.artifact_paths.len(),
+                rec.summary
+            );
+            emit_output(cli.json, &val, &human);
+        }
+        WorkflowsCmd::Status { run_id, dir } => {
+            let proj = ProjectId::new(&cli.project)?;
+            let engine = NativeWorkflowEngine::new(proj, dir, &cli.state_dir, Role::GodMode)?;
+            if let Some(id) = run_id {
+                let rec = engine.get_run(id)?;
+                let events = engine.read_events(id).unwrap_or_default();
+                let val = json!({ "run": rec, "events": events });
+                let human = format!(
+                    "{} /{} [{:?}|{:?}] (artifacts={}) — {}",
+                    rec.run_id,
+                    rec.resolved_command,
+                    rec.state,
+                    rec.verdict,
+                    rec.artifact_paths.len(),
+                    rec.summary
+                );
+                emit_output(cli.json, &val, &human);
+            } else {
+                let runs = engine.list_runs()?;
+                let val = json!({ "count": runs.len(), "runs": runs });
+                let mut human = format!("Native Workflow Runs ({}):\n", runs.len());
+                for r in &runs {
+                    human.push_str(&format!(
+                        "- {} /{} [{:?}] — {}\n",
+                        r.run_id, r.resolved_command, r.state, r.summary
+                    ));
+                }
+                emit_output(cli.json, &val, human.trim_end());
+            }
+        }
+        WorkflowsCmd::Approve { run_id, role, dir } => {
+            let proj = ProjectId::new(&cli.project)?;
+            let effective_role = role
+                .as_deref()
+                .map(str::parse::<Role>)
+                .transpose()?
+                .unwrap_or(Role::GodMode);
+            let engine = NativeWorkflowEngine::new(proj, dir, &cli.state_dir, effective_role)?;
+            let rec = engine.approve_run(run_id)?;
+            let val =
+                serde_json::to_value(&rec).map_err(|e| HarnessError::Validation(e.to_string()))?;
+            emit_output(
+                cli.json,
+                &val,
+                &format!("Approved {} [{:?}]: {}", rec.run_id, rec.state, rec.summary),
+            );
+        }
+        WorkflowsCmd::Resume { run_id, role, dir } => {
+            let proj = ProjectId::new(&cli.project)?;
+            let effective_role = role
+                .as_deref()
+                .map(str::parse::<Role>)
+                .transpose()?
+                .unwrap_or(Role::GodMode);
+            let engine = NativeWorkflowEngine::new(proj, dir, &cli.state_dir, effective_role)?;
+            let rec = engine.resume_run(run_id)?;
+            let val =
+                serde_json::to_value(&rec).map_err(|e| HarnessError::Validation(e.to_string()))?;
+            emit_output(
+                cli.json,
+                &val,
+                &format!("Resumed {} [{:?}]: {}", rec.run_id, rec.state, rec.summary),
+            );
+        }
+        WorkflowsCmd::Cancel {
+            run_id,
+            reason,
+            dir,
+        } => {
+            let proj = ProjectId::new(&cli.project)?;
+            let engine = NativeWorkflowEngine::new(proj, dir, &cli.state_dir, Role::GodMode)?;
+            let rec = engine.cancel_run(run_id, reason)?;
+            let val =
+                serde_json::to_value(&rec).map_err(|e| HarnessError::Validation(e.to_string()))?;
+            emit_output(
+                cli.json,
+                &val,
+                &format!(
+                    "Cancelled {} [{:?}]: {}",
+                    rec.run_id, rec.state, rec.summary
+                ),
+            );
+        }
+    }
+    Ok(())
 }
 
 fn handle_plan_cmd(cli: &Cli, args: &PlanArgs) -> Result<()> {

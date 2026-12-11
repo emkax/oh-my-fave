@@ -5,6 +5,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, List, ListItem, Paragraph, Tabs, Wrap};
 
 use harness_pi::{PINNED_PI_VERSION, RuntimePhase};
+use harness_workflow::{StageStatus, WorkflowRunState};
 
 use crate::tui::read_model::{
     CriticalNoticeKind, RecoveryState, UiPromptModalKind, WorkerProjection,
@@ -214,9 +215,19 @@ fn draw_launcher_tab(frame: &mut Frame<'_>, area: Rect, state: &TuiState, densit
         "No role profiles loaded.".into()
     };
 
+    let wf_summary_line = if !state.workflows_enabled {
+        "Workflows: DISABLED (--workflows-mode disabled); core role guardrails active.".to_string()
+    } else {
+        format!(
+            "Engineering Workflows: {} bundled ({} active/recent runs) — press [/] to filter/run or [Enter] for Pi",
+            state.workflow_catalog.entries().len(),
+            state.workflow_runs.len()
+        )
+    };
+
     if density == LayoutDensity::Narrow {
         let p = Paragraph::new(format!(
-            "Selected Role: {}\n\n{detail}",
+            "Selected Role: {}\n{wf_summary_line}\n\n{detail}",
             state
                 .selected_role()
                 .map(|r| r.role.as_str())
@@ -234,7 +245,7 @@ fn draw_launcher_tab(frame: &mut Frame<'_>, area: Rect, state: &TuiState, densit
 
     let cols = Layout::default()
         .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(34), Constraint::Percentage(66)])
+        .constraints([Constraint::Percentage(32), Constraint::Percentage(68)])
         .split(area);
 
     let items: Vec<ListItem<'_>> = state
@@ -265,6 +276,11 @@ fn draw_launcher_tab(frame: &mut Frame<'_>, area: Rect, state: &TuiState, densit
     );
     frame.render_widget(role_list, cols[0]);
 
+    let right_rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Percentage(52), Constraint::Percentage(48)])
+        .split(cols[1]);
+
     let detail_widget = Paragraph::new(detail)
         .block(
             Block::default()
@@ -272,7 +288,79 @@ fn draw_launcher_tab(frame: &mut Frame<'_>, area: Rect, state: &TuiState, densit
                 .title("OhMyFAVE Role Policy & Pi Guard Contract"),
         )
         .wrap(Wrap { trim: true });
-    frame.render_widget(detail_widget, cols[1]);
+    frame.render_widget(detail_widget, right_rows[0]);
+
+    let wf_body = render_launcher_workflows_panel(state, density);
+    let wf_widget = Paragraph::new(wf_body)
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title("Engineering Workflows (Catalog & Active Runs)"),
+        )
+        .wrap(Wrap { trim: true });
+    frame.render_widget(wf_widget, right_rows[1]);
+}
+
+fn render_launcher_workflows_panel(state: &TuiState, density: LayoutDensity) -> String {
+    if !state.workflows_enabled {
+        return "Engineering workflows disabled (--workflows-mode disabled).\nRole isolation and Pi tool guardrails remain enforced."
+            .into();
+    }
+    let active_role = state.selected_role().map(|r| r.role);
+    let mut lines = Vec::new();
+    let entries = state.workflow_catalog.entries();
+    let format_entry = |e: &harness_workflow::ResolvedWorkflowEntry| {
+        let mark = match active_role {
+            Some(r) if e.definition.eligible_roles.contains(&r) => "+",
+            Some(_) => "-",
+            None => "*",
+        };
+        format!(
+            "{mark} /{} ({})",
+            truncate_unicode(&e.resolved_command, 13),
+            truncate_unicode(&e.definition.category, 10)
+        )
+    };
+    if density == LayoutDensity::Wide {
+        let mid = entries.len().div_ceil(2);
+        for i in 0..mid {
+            let left = format_entry(entries[i]);
+            let right = entries
+                .get(i + mid)
+                .map(|r| format_entry(r))
+                .unwrap_or_default();
+            if right.is_empty() {
+                lines.push(left);
+            } else {
+                lines.push(format!("{left:<32}  {right}"));
+            }
+        }
+    } else {
+        for e in entries.iter().take(8) {
+            lines.push(format_entry(e));
+        }
+        if entries.len() > 8 {
+            lines.push(format!(
+                "  (+{} more; press `/` to browse all)",
+                entries.len() - 8
+            ));
+        }
+    }
+    lines.push(String::new());
+    if let Some(latest) = state.workflow_runs.first() {
+        lines.push(format!(
+            "Latest Run: {} /{} [{:?}] — {}",
+            latest.run_id,
+            latest.resolved_command,
+            latest.state,
+            truncate_unicode(&latest.summary, 48)
+        ));
+    } else {
+        lines.push(
+            "Controls: /workflows  /workflow-status  /workflow-resume  /workflow-cancel".into(),
+        );
+    }
+    lines.join("\n")
 }
 
 fn draw_dag_workspace_tab(
@@ -282,6 +370,43 @@ fn draw_dag_workspace_tab(
     density: LayoutDensity,
 ) {
     let mut left_lines = Vec::new();
+    left_lines.push(format!(
+        "Native Workflow Runs ({}):",
+        state.workflow_runs.len()
+    ));
+    for wf in state.workflow_runs.iter().take(4) {
+        let stages: String = wf
+            .stages
+            .iter()
+            .map(|s| {
+                let icon = match s.status {
+                    StageStatus::Verified => "✓",
+                    StageStatus::Running => "▶",
+                    StageStatus::Blocked | StageStatus::Failed => "✗",
+                    StageStatus::Skipped => "-",
+                    StageStatus::Cancelled => "■",
+                    StageStatus::Pending => "○",
+                };
+                format!("{}:[{icon}]", s.id)
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        left_lines.push(format!(
+            "  - {} /{} [{:?}|{:?}] arts={} | {}",
+            wf.run_id,
+            wf.resolved_command,
+            wf.state,
+            wf.verdict,
+            wf.artifact_paths.len(),
+            stages
+        ));
+    }
+    if state.workflow_runs.is_empty() {
+        left_lines.push(
+            "  (no native workflow runs yet; press `/` or run `ohmyfave workflows run`)".into(),
+        );
+    }
+    left_lines.push(String::new());
     left_lines.push(format!("Durable Runs ({}):", state.runs.len()));
     for r in state.runs.iter().take(6) {
         left_lines.push(format!(
@@ -515,6 +640,27 @@ fn draw_approvals_tab(frame: &mut Frame<'_>, area: Rect, state: &TuiState, densi
             "  (no operator approvals recorded yet; press [a] to record a scoped session grant)"
                 .into(),
         );
+    }
+    let waiting_wf: Vec<_> = state
+        .workflow_runs
+        .iter()
+        .filter(|r| r.state == WorkflowRunState::WaitingApproval)
+        .collect();
+    if !waiting_wf.is_empty() {
+        left.push(String::new());
+        left.push(format!(
+            "Workflow Runs Awaiting Approval ({}):",
+            waiting_wf.len()
+        ));
+        for w in waiting_wf.iter().take(4) {
+            left.push(format!(
+                "  - [WF WAIT ⏳] {} /{} ({}) — `/workflow-approve {}`",
+                w.run_id,
+                w.resolved_command,
+                truncate_unicode(&w.summary, 36),
+                w.run_id
+            ));
+        }
     }
 
     let mut right = Vec::new();
@@ -778,6 +924,7 @@ fn draw_doctor_tab(frame: &mut Frame<'_>, area: Rect, state: &TuiState) {
     let body = format!(
         "Environment & Security Readiness\n\n\
          Runtime Mode:       {}\n\
+         Workflows Mode:     {}\n\
          Git CLI:            {} ({})\n\
          Pi CLI (0.85.1):    {} ({})\n\
          Isolation Backend:  {} (verified={})\n\
@@ -789,6 +936,14 @@ fn draw_doctor_tab(frame: &mut Frame<'_>, area: Rect, state: &TuiState) {
          Durable State Dir:  {}\n\
          Fail-Closed Rule:   Unverified host environments cannot execute live external writes.",
         state.read_model.runtime_mode,
+        if state.workflows_enabled {
+            format!(
+                "enabled ({} bundled)",
+                state.workflow_catalog.entries().len()
+            )
+        } else {
+            "disabled (--workflows-mode disabled)".into()
+        },
         if d.git_ok {
             "[OK ✓]"
         } else {
@@ -820,20 +975,29 @@ fn draw_doctor_tab(frame: &mut Frame<'_>, area: Rect, state: &TuiState) {
 }
 
 fn draw_slash_palette_overlay(frame: &mut Frame<'_>, area: Rect, state: &TuiState) {
-    let popup = centered_rect(area, 72, 60);
+    let popup = centered_rect(area, 78, 66);
     frame.render_widget(Clear, popup);
     let mut lines = vec![
         format!("Filter: /{}", state.read_model.slash_filter),
         String::new(),
     ];
-    for entry in state.read_model.filtered_slash_commands() {
-        lines.push(format!("  {} — {}", entry.command, entry.description));
+    let max_items = popup.height.saturating_sub(5) as usize;
+    for entry in state
+        .filtered_all_slash_commands()
+        .into_iter()
+        .take(max_items.max(4))
+    {
+        lines.push(format!(
+            "  {} — {}",
+            entry.command,
+            truncate_unicode(&entry.description, popup.width.saturating_sub(24) as usize)
+        ));
     }
     let widget = Paragraph::new(lines.join("\n"))
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .title("Slash Command Palette (/ to filter, Esc to close)"),
+                .title("Slash Command & Workflow Palette (/ filter, Enter run, Esc close)"),
         )
         .wrap(Wrap { trim: true });
     frame.render_widget(widget, popup);

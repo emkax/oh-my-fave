@@ -28,26 +28,49 @@ function appendTraceLog(entry: Record<string, unknown>): void {
   fs.appendFileSync(logPath, `${JSON.stringify(entry)}\n`, "utf8");
 }
 
-function extractUserText(context: ContextLike): string {
-  const msgs = context.messages ?? [];
-  for (let i = msgs.length - 1; i >= 0; i--) {
-    const m = msgs[i];
-    if (m?.role === "user") {
-      if (typeof m.content === "string") {
-        return m.content;
-      }
-      if (Array.isArray(m.content)) {
-        return m.content
-          .map((p: { text?: string }) => (typeof p?.text === "string" ? p.text : ""))
-          .join("\n");
-      }
-    }
+function messageText(m: { content?: unknown } | undefined): string {
+  if (!m) {
+    return "";
+  }
+  if (typeof m.content === "string") {
+    return m.content;
+  }
+  if (Array.isArray(m.content)) {
+    return m.content
+      .map((p: { text?: string }) => (typeof p?.text === "string" ? p.text : ""))
+      .join("\n");
   }
   return "";
 }
 
+function extractUserText(context: ContextLike): string {
+  const msgs = context.messages ?? [];
+  const parts: string[] = [];
+  let inLatestUserBlock = false;
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (m?.role === "user") {
+      inLatestUserBlock = true;
+      parts.unshift(messageText(m));
+    } else if (inLatestUserBlock) {
+      break;
+    }
+  }
+  return parts.join("\n");
+}
+
 function countToolResults(context: ContextLike): number {
-  return (context.messages ?? []).filter((m) => m?.role === "toolResult").length;
+  const msgs = context.messages ?? [];
+  let count = 0;
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (m?.role === "toolResult") {
+      count += 1;
+    } else if (m?.role === "user") {
+      break;
+    }
+  }
+  return count;
 }
 
 export default function fakeProviderExtension(pi: any): void {
@@ -148,43 +171,34 @@ export default function fakeProviderExtension(pi: any): void {
             stream.push({ type: "toolcall_start", contentIndex: 0, partial: output });
             stream.push({ type: "toolcall_end", contentIndex: 0, toolCall, partial: output });
           } else if (userText.includes("[SCENARIO:dynamic-tools]")) {
-            if (
-              toolResultCount === 0 &&
-              activeToolNames.includes("search_tools")
-            ) {
+            if (toolResultCount === 0 && activeToolNames.includes("search_tools")) {
               const toolCall = {
                 type: "toolCall",
                 id: `tc-search-${step}`,
                 name: "search_tools",
-                arguments: { query: "audit", capabilityTags: ["review_diff"] },
+                arguments: { query: "docs" },
               };
               output.content.push(toolCall);
               output.stopReason = "toolUse";
               stream.push({ type: "toolcall_start", contentIndex: 0, partial: output });
               stream.push({ type: "toolcall_end", contentIndex: 0, toolCall, partial: output });
-            } else if (
-              toolResultCount === 1 &&
-              activeToolNames.includes("activate_tools")
-            ) {
+            } else if (toolResultCount === 1 && activeToolNames.includes("activate_tools")) {
               const toolCall = {
                 type: "toolCall",
                 id: `tc-activate-${step}`,
                 name: "activate_tools",
-                arguments: { toolIds: ["contract_inspect"] },
+                arguments: { toolIds: ["docs_search"] },
               };
               output.content.push(toolCall);
               output.stopReason = "toolUse";
               stream.push({ type: "toolcall_start", contentIndex: 0, partial: output });
               stream.push({ type: "toolcall_end", contentIndex: 0, toolCall, partial: output });
-            } else if (
-              toolResultCount === 2 &&
-              activeToolNames.includes("contract_inspect")
-            ) {
+            } else if (toolResultCount === 2 && activeToolNames.includes("docs_search")) {
               const toolCall = {
                 type: "toolCall",
                 id: `tc-use-${step}`,
-                name: "contract_inspect",
-                arguments: { target: "contracts/api.json" },
+                name: "docs_search",
+                arguments: { query: "api" },
               };
               output.content.push(toolCall);
               output.stopReason = "toolUse";
@@ -197,10 +211,31 @@ export default function fakeProviderExtension(pi: any): void {
               stream.push({ type: "text_delta", contentIndex: 0, delta: text, partial: output });
               stream.push({ type: "text_end", contentIndex: 0, content: text, partial: output });
             }
+          } else if (userText.includes("[SCENARIO:denied-activate]") && toolResultCount === 0) {
+            const toolCall = {
+              type: "toolCall",
+              id: `tc-deny-act-${step}`,
+              name: "activate_tools",
+              arguments: { toolIds: ["github_sync"] },
+            };
+            output.content.push(toolCall);
+            output.stopReason = "toolUse";
+            stream.push({ type: "toolcall_start", contentIndex: 0, partial: output });
+            stream.push({ type: "toolcall_end", contentIndex: 0, toolCall, partial: output });
+          } else if (userText.includes("[CHECK_COMPACTION]")) {
+            const serialized = JSON.stringify(context.messages ?? []);
+            const hasCheckpoint = serialized.includes("Authoritative Harness Checkpoint");
+            const text = `COMPACTION_CHECK has_checkpoint=${hasCheckpoint}`;
+            output.content.push({ type: "text", text });
+            stream.push({ type: "text_start", contentIndex: 0, partial: output });
+            stream.push({ type: "text_delta", contentIndex: 0, delta: text, partial: output });
+            stream.push({ type: "text_end", contentIndex: 0, content: text, partial: output });
           } else {
             const text = userText.includes("[SCENARIO:denied-tool]")
               ? "DENIED_OBSERVED"
-              : `FAKE_PROVIDER_OK tools=${activeToolNames.length}`;
+              : userText.includes("[SCENARIO:denied-activate]")
+                ? "DENIED_ACTIVATE_OBSERVED"
+                : `FAKE_PROVIDER_OK tools=${activeToolNames.length}`;
             output.content.push({ type: "text", text });
             stream.push({ type: "text_start", contentIndex: 0, partial: output });
             stream.push({ type: "text_delta", contentIndex: 0, delta: text, partial: output });

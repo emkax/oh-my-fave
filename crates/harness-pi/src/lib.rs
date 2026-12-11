@@ -3,6 +3,7 @@
 pub mod factory;
 pub mod protocol;
 pub mod rpc;
+pub mod runtime_hooks;
 
 pub use factory::{
     BridgeToolDescriptor, GatewayHttpServer, GuardedSessionMaterialization, ReportedInventory,
@@ -16,4 +17,7 @@ pub use protocol::{
 pub use rpc::{
     DEFAULT_MAX_LINE_BYTES, PINNED_PI_VERSION, PiLaunchConfig, PiRpcClient, PiStreamEvent,
     RpcResponse, SettledTurnOutput,
+};
+pub use runtime_hooks::{
+    LiveRuntimeHooks, ToolActivationRecord, ToolUsageTelemetry, catalog_from_mcp_registry,
 };

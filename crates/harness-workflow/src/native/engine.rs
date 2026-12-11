@@ -16,6 +16,7 @@ use crate::native::catalog::{
     ResolvedWorkflowEntry, StageKind, WORKFLOW_SCHEMA_VERSION, WorkflowCatalog,
     validate_workflow_args,
 };
+use crate::native::recipes_p0::{execute_p0, handles_p0, resume_p0_after_approval};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -587,7 +588,10 @@ impl NativeWorkflowEngine {
         let start_msg = format!("Executing {} stages", record.wf_id);
         self.append_event(record, "workflow_started", None, &start_msg)?;
 
-        // Slice W2 deterministic baseline execution; P0/P1 specialized handlers arrive in W3/W4.
+        if handles_p0(&entry.definition.id) {
+            return execute_p0(self, entry, record);
+        }
+
         let now = Utc::now();
         for st in &mut record.stages {
             if st.kind == StageKind::Approval && record.approval_id.is_none() {
@@ -626,9 +630,12 @@ impl NativeWorkflowEngine {
 
     fn resume_after_approval(
         &self,
-        _entry: &ResolvedWorkflowEntry,
+        entry: &ResolvedWorkflowEntry,
         record: &mut WorkflowRunRecord,
     ) -> Result<()> {
+        if handles_p0(&entry.definition.id) {
+            return resume_p0_after_approval(self, record);
+        }
         let now = Utc::now();
         for st in &mut record.stages {
             if st.status != StageStatus::Verified {

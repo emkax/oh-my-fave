@@ -34,10 +34,11 @@ pub use integration::{
 };
 pub use native::{
     CONTROL_SLASH_COMMANDS, MutationClass, NativeWorkflowEngine, PI_BUILTIN_COMMANDS,
-    ResolvedWorkflowEntry, StageCondition, StageExecutionRecord, StageKind, StageOperation,
-    StageStatus, WORKFLOW_SCHEMA_VERSION, WorkflowCatalog, WorkflowDefinition, WorkflowEvent,
-    WorkflowOutcomeVerdict, WorkflowPriority, WorkflowRunRecord, WorkflowRunState,
-    WorkflowStageSpec, capture_workspace_fingerprint, validate_workflow_args,
+    ResolvedWorkflowEntry, ReviewFinding, StageCondition, StageExecutionRecord, StageKind,
+    StageOperation, StageStatus, WORKFLOW_SCHEMA_VERSION, WorkflowCatalog, WorkflowDefinition,
+    WorkflowEvent, WorkflowOutcomeVerdict, WorkflowPriority, WorkflowRunRecord, WorkflowRunState,
+    WorkflowStageSpec, capture_workspace_fingerprint, scan_workspace_review_findings,
+    validate_workflow_args,
 };
 pub use plan::{
     ValidatedPlanGraph, approve_plan_revision, ensure_plan_executable,

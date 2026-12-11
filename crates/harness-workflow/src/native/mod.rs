@@ -1,5 +1,6 @@
 pub mod catalog;
 pub mod engine;
+pub mod recipes_p0;
 
 pub use catalog::{
     CONTROL_SLASH_COMMANDS, MutationClass, PI_BUILTIN_COMMANDS, ResolvedWorkflowEntry,
@@ -10,3 +11,4 @@ pub use engine::{
     NativeWorkflowEngine, StageExecutionRecord, StageStatus, WorkflowEvent, WorkflowOutcomeVerdict,
     WorkflowRunRecord, WorkflowRunState, capture_workspace_fingerprint,
 };
+pub use recipes_p0::{ReviewFinding, scan_workspace_review_findings};

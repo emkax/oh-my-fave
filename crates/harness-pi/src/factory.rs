@@ -18,6 +18,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, oneshot};
 use tokio::task::JoinHandle;
 
+use crate::protocol::RuntimeSessionMetadata;
 use crate::rpc::{PINNED_PI_VERSION, PiLaunchConfig};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,6 +54,29 @@ struct InvokeBody {
     arguments: Value,
 }
 
+/// Optional Phase-2 specialized runtime hooks exposed through `GatewayHttpServer`.
+pub trait RuntimeGatewayHooks: Send + Sync {
+    fn session_metadata(&self) -> &RuntimeSessionMetadata;
+    fn extra_tools(&self) -> Vec<BridgeToolDescriptor>;
+    fn inactive_initial_tools(&self) -> BTreeSet<String>;
+    fn prepare_context(
+        &self,
+        phase: &str,
+        active_tools: &[String],
+        prompt: Option<&str>,
+        messages: Option<&[Value]>,
+    ) -> Result<Value>;
+    fn search_tools(&self, query: &str, capability_tags: &[String]) -> Result<Value>;
+    fn activate_tools(&self, tool_ids: &[String]) -> Result<Vec<String>>;
+    fn search_skills(&self, query: &str) -> Result<Value>;
+    fn load_skill(&self, name: &str) -> Result<Value>;
+    fn build_compaction(
+        &self,
+        first_kept_entry_id: Option<&str>,
+        tokens_before: Option<u64>,
+    ) -> Result<Value>;
+}
+
 pub struct GuardedSessionMaterialization {
     pub role: Role,
     pub agent_dir: PathBuf,
@@ -81,6 +105,19 @@ impl GatewayHttpServer {
         E: PolicyEngine + 'static,
         B: McpBackend + 'static,
     {
+        Self::start_with_runtime(gateway, registry, session_token, None).await
+    }
+
+    pub async fn start_with_runtime<E, B>(
+        gateway: Arc<McpGateway<E, B>>,
+        registry: Arc<McpRegistry>,
+        session_token: String,
+        runtime_hooks: Option<Arc<dyn RuntimeGatewayHooks>>,
+    ) -> Result<Self>
+    where
+        E: PolicyEngine + 'static,
+        B: McpBackend + 'static,
+    {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .map_err(|e| HarnessError::Runtime(format!("bind gateway loopback: {e}")))?;
@@ -104,8 +141,9 @@ impl GatewayHttpServer {
                         let reg = Arc::clone(&registry);
                         let tok = session_token.clone();
                         let inv_slot = Arc::clone(&inv_tx_slot);
+                        let rt_hooks = runtime_hooks.clone();
                         tokio::spawn(async move {
-                            let _ = handle_http_conn(stream, gw, reg, &tok, inv_slot).await;
+                            let _ = handle_http_conn(stream, gw, reg, &tok, inv_slot, rt_hooks).await;
                         });
                     }
                 }
@@ -153,6 +191,7 @@ async fn handle_http_conn<E, B>(
     registry: Arc<McpRegistry>,
     expected_token: &str,
     inv_slot: Arc<Mutex<Option<oneshot::Sender<ReportedInventory>>>>,
+    runtime_hooks: Option<Arc<dyn RuntimeGatewayHooks>>,
 ) -> Result<()>
 where
     E: PolicyEngine + 'static,
@@ -233,6 +272,10 @@ where
     match (method.as_str(), path.as_str()) {
         ("GET", "/tools") => match gateway.visible_tools(expected_token) {
             Ok(tools) => {
+                let inactive = runtime_hooks
+                    .as_ref()
+                    .map(|h| h.inactive_initial_tools())
+                    .unwrap_or_default();
                 let mut descriptors = Vec::new();
                 for t in tools {
                     let name = t.name.to_string();
@@ -242,18 +285,218 @@ where
                         .find(|s| s.tools.iter().any(|st| st.name == name))
                         .map(|s| s.id.clone())
                         .unwrap_or_else(|| "local-workspace".into());
+                    let active = !inactive.contains(&name);
                     descriptors.push(BridgeToolDescriptor {
                         server_id,
                         name,
                         description: t.description.map(|d| d.to_string()).unwrap_or_default(),
                         input_schema: Value::Object((*t.input_schema).clone()),
-                        active: true,
+                        active,
                     });
                 }
-                write_http(&mut stream, 200, &json!({ "tools": descriptors })).await;
+                if let Some(ref hooks) = runtime_hooks {
+                    descriptors.extend(hooks.extra_tools());
+                }
+                write_http(
+                    &mut stream,
+                    200,
+                    &json!({
+                        "tools": descriptors,
+                        "runtimeEnabled": runtime_hooks.is_some()
+                    }),
+                )
+                .await;
             }
             Err(err) => {
                 write_http(&mut stream, 403, &json!({ "error": err.to_string() })).await;
+            }
+        },
+        ("GET", "/session/meta") => match &runtime_hooks {
+            Some(hooks) => {
+                write_http(&mut stream, 200, &json!(hooks.session_metadata())).await;
+            }
+            None => {
+                write_http(
+                    &mut stream,
+                    404,
+                    &json!({ "error": "runtime metadata unavailable in legacy mode" }),
+                )
+                .await
+            }
+        },
+        ("POST", "/context") => match &runtime_hooks {
+            Some(hooks) => {
+                let Ok(req_v) = serde_json::from_slice::<Value>(body) else {
+                    write_http(
+                        &mut stream,
+                        400,
+                        &json!({ "error": "invalid context json" }),
+                    )
+                    .await;
+                    return Ok(());
+                };
+                let phase = req_v
+                    .get("phase")
+                    .and_then(Value::as_str)
+                    .unwrap_or("context");
+                let prompt = req_v.get("prompt").and_then(Value::as_str);
+                let active_tools: Vec<String> = req_v
+                    .get("activeTools")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .map(ToOwned::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let msgs = req_v
+                    .get("messages")
+                    .and_then(Value::as_array)
+                    .map(Vec::as_slice);
+                match hooks.prepare_context(phase, &active_tools, prompt, msgs) {
+                    Ok(res) => write_http(&mut stream, 200, &res).await,
+                    Err(err) => {
+                        let code = if matches!(err, HarnessError::StateConflict(_)) {
+                            409
+                        } else {
+                            403
+                        };
+                        write_http(&mut stream, code, &json!({ "error": err.to_string() })).await;
+                    }
+                }
+            }
+            None => {
+                write_http(
+                    &mut stream,
+                    404,
+                    &json!({ "error": "runtime hooks disabled" }),
+                )
+                .await
+            }
+        },
+        ("POST", "/tools/search") => match &runtime_hooks {
+            Some(hooks) => {
+                let req_v = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+                let query = req_v.get("query").and_then(Value::as_str).unwrap_or("");
+                let tags: Vec<String> = req_v
+                    .get("capabilityTags")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .map(ToOwned::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                match hooks.search_tools(query, &tags) {
+                    Ok(res) => write_http(&mut stream, 200, &res).await,
+                    Err(err) => {
+                        write_http(&mut stream, 403, &json!({ "error": err.to_string() })).await
+                    }
+                }
+            }
+            None => {
+                write_http(
+                    &mut stream,
+                    404,
+                    &json!({ "error": "runtime hooks disabled" }),
+                )
+                .await
+            }
+        },
+        ("POST", "/tools/activate") => match &runtime_hooks {
+            Some(hooks) => {
+                let req_v = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+                let ids: Vec<String> = req_v
+                    .get("toolIds")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .map(ToOwned::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                match hooks.activate_tools(&ids) {
+                    Ok(active_tools) => {
+                        write_http(&mut stream, 200, &json!({ "activeTools": active_tools })).await
+                    }
+                    Err(err) => {
+                        write_http(&mut stream, 403, &json!({ "error": err.to_string() })).await
+                    }
+                }
+            }
+            None => {
+                write_http(
+                    &mut stream,
+                    404,
+                    &json!({ "error": "runtime hooks disabled" }),
+                )
+                .await
+            }
+        },
+        ("POST", "/skills/search") => match &runtime_hooks {
+            Some(hooks) => {
+                let req_v = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+                let query = req_v.get("query").and_then(Value::as_str).unwrap_or("");
+                match hooks.search_skills(query) {
+                    Ok(res) => write_http(&mut stream, 200, &res).await,
+                    Err(err) => {
+                        write_http(&mut stream, 403, &json!({ "error": err.to_string() })).await
+                    }
+                }
+            }
+            None => {
+                write_http(
+                    &mut stream,
+                    404,
+                    &json!({ "error": "runtime hooks disabled" }),
+                )
+                .await
+            }
+        },
+        ("POST", "/skills/load") => match &runtime_hooks {
+            Some(hooks) => {
+                let req_v = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+                let name = req_v.get("name").and_then(Value::as_str).unwrap_or("");
+                match hooks.load_skill(name) {
+                    Ok(res) => write_http(&mut stream, 200, &res).await,
+                    Err(err) => {
+                        write_http(&mut stream, 403, &json!({ "error": err.to_string() })).await
+                    }
+                }
+            }
+            None => {
+                write_http(
+                    &mut stream,
+                    404,
+                    &json!({ "error": "runtime hooks disabled" }),
+                )
+                .await
+            }
+        },
+        ("POST", "/compaction/checkpoint") => match &runtime_hooks {
+            Some(hooks) => {
+                let req_v = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+                let first_kept = req_v.get("firstKeptEntryId").and_then(Value::as_str);
+                let tokens_before = req_v.get("tokensBefore").and_then(Value::as_u64);
+                match hooks.build_compaction(first_kept, tokens_before) {
+                    Ok(compaction) => {
+                        write_http(&mut stream, 200, &json!({ "compaction": compaction })).await
+                    }
+                    Err(err) => {
+                        write_http(&mut stream, 403, &json!({ "error": err.to_string() })).await
+                    }
+                }
+            }
+            None => {
+                write_http(
+                    &mut stream,
+                    404,
+                    &json!({ "error": "runtime hooks disabled" }),
+                )
+                .await
             }
         },
         ("POST", "/inventory") => {

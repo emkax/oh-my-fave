@@ -163,16 +163,14 @@ async fn real_pi_0851_executes_fake_provider_hooks_blocks_denied_tool_and_bridge
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         while tokio::time::Instant::now() < deadline {
             match tokio::time::timeout(Duration::from_millis(250), rx.recv()).await {
-                Ok(Ok(PiStreamEvent::UnknownEvent { event_type, raw })) => {
-                    if event_type == "extension_ui_request" && raw["method"] == "confirm" {
-                        let req_id = raw["id"].as_str().unwrap().to_string();
+                Ok(Ok(PiStreamEvent::ExtensionUiRequest { raw })) => {
+                    if let Ok(req) = harness_pi::RpcUiRequest::parse_from_raw(&raw) {
                         println!("UI_REQUEST_RAW={raw}");
                         client
-                            .send_raw_line(json!({
-                                "type": "extension_ui_response",
-                                "id": req_id,
-                                "confirmed": true,
-                            }))
+                            .respond_extension_ui(&harness_pi::RpcUiResponse::Confirm {
+                                id: req.request_id().to_string(),
+                                confirmed: true,
+                            })
                             .await
                             .unwrap();
                         ui_confirm_seen = true;

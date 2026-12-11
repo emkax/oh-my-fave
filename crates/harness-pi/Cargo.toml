@@ -10,6 +10,7 @@ name = "fake_pi"
 path = "src/bin/fake_pi.rs"
 
 [dependencies]
+chrono.workspace = true
 harness-context.workspace = true
 harness-core.workspace = true
 harness-mcp.workspace = true

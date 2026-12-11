@@ -107,6 +107,33 @@ pub enum PiStreamEvent {
     AutoRetryEnd {
         success: bool,
     },
+    ToolExecutionStart {
+        tool_call_id: String,
+        tool_name: String,
+        args: Value,
+    },
+    ToolExecutionUpdate {
+        tool_call_id: String,
+        tool_name: String,
+        partial_preview: String,
+    },
+    ToolExecutionEnd {
+        tool_call_id: String,
+        tool_name: String,
+        is_error: bool,
+        result_preview: String,
+    },
+    AutoCompactionStart {
+        reason: String,
+    },
+    AutoCompactionEnd {
+        aborted: bool,
+        will_retry: bool,
+        tokens_before: Option<u64>,
+    },
+    ExtensionUiRequest {
+        raw: Value,
+    },
     ExtensionError {
         extension_path: Option<String>,
         error: String,
@@ -336,6 +363,69 @@ impl PiRpcClient {
     pub async fn abort(&self) -> Result<()> {
         let _ = self.send_command(json!({"type": "abort"})).await?;
         Ok(())
+    }
+
+    pub async fn clear_queue(&self) -> Result<Value> {
+        let resp = self.send_command(json!({"type": "clear_queue"})).await?;
+        Ok(resp.data.unwrap_or(Value::Null))
+    }
+
+    pub async fn abort_and_clear_queue(&self) -> Result<Value> {
+        let cleared = self.clear_queue().await?;
+        self.abort().await?;
+        Ok(cleared)
+    }
+
+    pub async fn steer(&self, message: &str) -> Result<()> {
+        let _ = self
+            .send_command(json!({ "type": "steer", "message": message }))
+            .await?;
+        Ok(())
+    }
+
+    pub async fn follow_up(&self, message: &str) -> Result<()> {
+        let _ = self
+            .send_command(json!({ "type": "follow_up", "message": message }))
+            .await?;
+        Ok(())
+    }
+
+    pub async fn compact(&self, custom_instructions: Option<&str>) -> Result<Value> {
+        let mut cmd = json!({ "type": "compact" });
+        if let Some(inst) = custom_instructions
+            && let Some(obj) = cmd.as_object_mut()
+        {
+            obj.insert("customInstructions".into(), Value::String(inst.to_string()));
+        }
+        let resp = self.send_command(cmd).await?;
+        Ok(resp.data.unwrap_or(Value::Null))
+    }
+
+    pub async fn get_session_stats(&self) -> Result<Value> {
+        let resp = self
+            .send_command(json!({ "type": "get_session_stats" }))
+            .await?;
+        Ok(resp.data.unwrap_or(Value::Null))
+    }
+
+    pub async fn get_messages(&self) -> Result<Value> {
+        let resp = self.send_command(json!({ "type": "get_messages" })).await?;
+        Ok(resp.data.unwrap_or(Value::Null))
+    }
+
+    pub async fn set_model(&self, provider: &str, model_id: &str) -> Result<Value> {
+        let resp = self
+            .send_command(json!({
+                "type": "set_model",
+                "provider": provider,
+                "modelId": model_id,
+            }))
+            .await?;
+        Ok(resp.data.unwrap_or(Value::Null))
+    }
+
+    pub async fn respond_extension_ui(&self, resp: &crate::protocol::RpcUiResponse) -> Result<()> {
+        self.send_raw_line(resp.to_wire_json()).await
     }
 
     /// Sends a one-way `extension_ui_response` frame (no RPC response is emitted by Pi).
@@ -661,6 +751,62 @@ async fn process_line(
         "auto_retry_end" => PiStreamEvent::AutoRetryEnd {
             success: val.get("success").and_then(Value::as_bool).unwrap_or(false),
         },
+        "tool_execution_start" => PiStreamEvent::ToolExecutionStart {
+            tool_call_id: val
+                .get("toolCallId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            tool_name: val
+                .get("toolName")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            args: val.get("args").cloned().unwrap_or(Value::Null),
+        },
+        "tool_execution_update" => PiStreamEvent::ToolExecutionUpdate {
+            tool_call_id: val
+                .get("toolCallId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            tool_name: val
+                .get("toolName")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            partial_preview: compact_preview(val.get("partialResult").unwrap_or(&Value::Null), 512),
+        },
+        "tool_execution_end" => PiStreamEvent::ToolExecutionEnd {
+            tool_call_id: val
+                .get("toolCallId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            tool_name: val
+                .get("toolName")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            is_error: val.get("isError").and_then(Value::as_bool).unwrap_or(false),
+            result_preview: compact_preview(val.get("result").unwrap_or(&Value::Null), 512),
+        },
+        "auto_compaction_start" => PiStreamEvent::AutoCompactionStart {
+            reason: val
+                .get("reason")
+                .and_then(Value::as_str)
+                .unwrap_or("threshold")
+                .to_string(),
+        },
+        "auto_compaction_end" => PiStreamEvent::AutoCompactionEnd {
+            aborted: val.get("aborted").and_then(Value::as_bool).unwrap_or(false),
+            will_retry: val
+                .get("willRetry")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            tokens_before: val.pointer("/result/tokensBefore").and_then(Value::as_u64),
+        },
+        "extension_ui_request" => PiStreamEvent::ExtensionUiRequest { raw: val },
         "extension_error" => PiStreamEvent::ExtensionError {
             extension_path: val
                 .get("extensionPath")
@@ -700,4 +846,12 @@ async fn drain_stderr(mut stderr: tokio::process::ChildStderr, lines_out: Arc<Mu
             Err(_) => break,
         }
     }
+}
+
+fn compact_preview(val: &Value, max_chars: usize) -> String {
+    let raw = match val {
+        Value::String(s) => s.clone(),
+        other => serde_json::to_string(other).unwrap_or_default(),
+    };
+    raw.chars().take(max_chars).collect()
 }

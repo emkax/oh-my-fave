@@ -17,6 +17,7 @@ use crate::native::catalog::{
     validate_workflow_args,
 };
 use crate::native::recipes_p0::{execute_p0, handles_p0, resume_p0_after_approval};
+use crate::native::recipes_p1::{execute_p1, handles_p1, resume_p1_after_approval};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -591,6 +592,9 @@ impl NativeWorkflowEngine {
         if handles_p0(&entry.definition.id) {
             return execute_p0(self, entry, record);
         }
+        if handles_p1(&entry.definition.id) {
+            return execute_p1(self, entry, record);
+        }
 
         let now = Utc::now();
         for st in &mut record.stages {
@@ -635,6 +639,9 @@ impl NativeWorkflowEngine {
     ) -> Result<()> {
         if handles_p0(&entry.definition.id) {
             return resume_p0_after_approval(self, record);
+        }
+        if handles_p1(&entry.definition.id) {
+            return resume_p1_after_approval(self, record);
         }
         let now = Utc::now();
         for st in &mut record.stages {

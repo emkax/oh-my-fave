@@ -1,6 +1,7 @@
 pub mod catalog;
 pub mod engine;
 pub mod recipes_p0;
+pub mod recipes_p1;
 
 pub use catalog::{
     CONTROL_SLASH_COMMANDS, MutationClass, PI_BUILTIN_COMMANDS, ResolvedWorkflowEntry,

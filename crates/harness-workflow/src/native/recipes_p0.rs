@@ -106,7 +106,7 @@ pub fn resume_p0_after_approval(
     engine.append_event(record, "run_succeeded", None, &done_msg)
 }
 
-fn write_run_artifact(
+pub(crate) fn write_run_artifact(
     engine: &NativeWorkflowEngine,
     record: &mut WorkflowRunRecord,
     stage_id: &str,
@@ -131,7 +131,7 @@ fn write_run_artifact(
     Ok(path_str)
 }
 
-fn mark_stage(
+pub(crate) fn mark_stage(
     record: &mut WorkflowRunRecord,
     stage_id: &str,
     status: StageStatus,
@@ -146,7 +146,7 @@ fn mark_stage(
     }
 }
 
-fn ensure_store_project(engine: &NativeWorkflowEngine) -> Result<SqliteStore> {
+pub(crate) fn ensure_store_project(engine: &NativeWorkflowEngine) -> Result<SqliteStore> {
     let store = SqliteStore::open(engine.state_dir())?;
     let abs = fs::canonicalize(engine.workspace_dir())
         .unwrap_or_else(|_| engine.workspace_dir().to_path_buf());

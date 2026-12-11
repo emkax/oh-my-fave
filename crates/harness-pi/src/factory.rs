@@ -77,6 +77,17 @@ pub trait RuntimeGatewayHooks: Send + Sync {
     ) -> Result<Value>;
 }
 
+/// Optional Phase-3 native software engineering workflow hooks exposed through `GatewayHttpServer`.
+pub trait WorkflowGatewayHooks: Send + Sync {
+    fn catalog_json(&self) -> Value;
+    fn completions_json(&self, command: &str, prefix: &str) -> Value;
+    fn request_run(&self, command: &str, args: &str, request_id: &str) -> Result<Value>;
+    fn run_status(&self, run_id: Option<&str>) -> Result<Value>;
+    fn resume_run(&self, run_id: &str) -> Result<Value>;
+    fn cancel_run(&self, run_id: &str, reason: &str) -> Result<Value>;
+    fn approve_run(&self, run_id: &str) -> Result<Value>;
+}
+
 pub struct GuardedSessionMaterialization {
     pub role: Role,
     pub agent_dir: PathBuf,
@@ -118,6 +129,20 @@ impl GatewayHttpServer {
         E: PolicyEngine + 'static,
         B: McpBackend + 'static,
     {
+        Self::start_with_extensions(gateway, registry, session_token, runtime_hooks, None).await
+    }
+
+    pub async fn start_with_extensions<E, B>(
+        gateway: Arc<McpGateway<E, B>>,
+        registry: Arc<McpRegistry>,
+        session_token: String,
+        runtime_hooks: Option<Arc<dyn RuntimeGatewayHooks>>,
+        workflow_hooks: Option<Arc<dyn WorkflowGatewayHooks>>,
+    ) -> Result<Self>
+    where
+        E: PolicyEngine + 'static,
+        B: McpBackend + 'static,
+    {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .map_err(|e| HarnessError::Runtime(format!("bind gateway loopback: {e}")))?;
@@ -142,8 +167,9 @@ impl GatewayHttpServer {
                         let tok = session_token.clone();
                         let inv_slot = Arc::clone(&inv_tx_slot);
                         let rt_hooks = runtime_hooks.clone();
+                        let wf_hooks = workflow_hooks.clone();
                         tokio::spawn(async move {
-                            let _ = handle_http_conn(stream, gw, reg, &tok, inv_slot, rt_hooks).await;
+                            let _ = handle_http_conn(stream, gw, reg, &tok, inv_slot, rt_hooks, wf_hooks).await;
                         });
                     }
                 }
@@ -192,6 +218,7 @@ async fn handle_http_conn<E, B>(
     expected_token: &str,
     inv_slot: Arc<Mutex<Option<oneshot::Sender<ReportedInventory>>>>,
     runtime_hooks: Option<Arc<dyn RuntimeGatewayHooks>>,
+    workflow_hooks: Option<Arc<dyn WorkflowGatewayHooks>>,
 ) -> Result<()>
 where
     E: PolicyEngine + 'static,
@@ -269,7 +296,8 @@ where
     }
     let body = &raw[header_end..raw.len().min(header_end + content_len)];
 
-    match (method.as_str(), path.as_str()) {
+    let (path_only, query_str) = path.split_once('?').unwrap_or((&path, ""));
+    match (method.as_str(), path_only) {
         ("GET", "/tools") => match gateway.visible_tools(expected_token) {
             Ok(tools) => {
                 let inactive = runtime_hooks
@@ -302,7 +330,8 @@ where
                     200,
                     &json!({
                         "tools": descriptors,
-                        "runtimeEnabled": runtime_hooks.is_some()
+                        "runtimeEnabled": runtime_hooks.is_some(),
+                        "workflowsEnabled": workflow_hooks.is_some()
                     }),
                 )
                 .await;
@@ -533,9 +562,168 @@ where
                 }
             }
         }
+        ("GET", "/workflows/catalog") => match &workflow_hooks {
+            Some(hooks) => write_http(&mut stream, 200, &hooks.catalog_json()).await,
+            None => {
+                write_http(
+                    &mut stream,
+                    404,
+                    &json!({ "error": "workflows disabled on this gateway" }),
+                )
+                .await
+            }
+        },
+        ("GET", "/workflows/completions") => match &workflow_hooks {
+            Some(hooks) => {
+                let cmd = query_param(query_str, "command").unwrap_or_default();
+                let prefix = query_param(query_str, "prefix").unwrap_or_default();
+                write_http(&mut stream, 200, &hooks.completions_json(&cmd, &prefix)).await;
+            }
+            None => {
+                write_http(&mut stream, 200, &json!({ "items": [] })).await;
+            }
+        },
+        ("GET", "/workflows/status") => match &workflow_hooks {
+            Some(hooks) => {
+                let run_id = query_param(query_str, "run_id");
+                match hooks.run_status(run_id.as_deref()) {
+                    Ok(v) => write_http(&mut stream, 200, &v).await,
+                    Err(err) => {
+                        write_http(&mut stream, 404, &json!({ "error": err.to_string() })).await
+                    }
+                }
+            }
+            None => {
+                write_http(
+                    &mut stream,
+                    404,
+                    &json!({ "error": "workflows disabled on this gateway" }),
+                )
+                .await
+            }
+        },
+        ("POST", "/workflows/run") => match &workflow_hooks {
+            Some(hooks) => {
+                let Ok(req_v) = serde_json::from_slice::<Value>(body) else {
+                    write_http(
+                        &mut stream,
+                        400,
+                        &json!({ "error": "invalid workflow run json" }),
+                    )
+                    .await;
+                    return Ok(());
+                };
+                let cmd = req_v.get("command").and_then(Value::as_str).unwrap_or("");
+                let args = req_v.get("args").and_then(Value::as_str).unwrap_or("");
+                let req_id = req_v
+                    .get("requestId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("req-auto");
+                match hooks.request_run(cmd, args, req_id) {
+                    Ok(v) => write_http(&mut stream, 200, &v).await,
+                    Err(err) => {
+                        let status = if matches!(err, HarnessError::PolicyDenied(_)) {
+                            403
+                        } else if matches!(err, HarnessError::StateConflict(_)) {
+                            409
+                        } else {
+                            400
+                        };
+                        write_http(&mut stream, status, &json!({ "error": err.to_string() })).await;
+                    }
+                }
+            }
+            None => {
+                write_http(
+                    &mut stream,
+                    404,
+                    &json!({ "error": "workflows disabled on this gateway" }),
+                )
+                .await
+            }
+        },
+        ("POST", "/workflows/resume") => match &workflow_hooks {
+            Some(hooks) => {
+                let req_v = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+                let run_id = req_v.get("runId").and_then(Value::as_str).unwrap_or("");
+                match hooks.resume_run(run_id) {
+                    Ok(v) => write_http(&mut stream, 200, &v).await,
+                    Err(err) => {
+                        write_http(&mut stream, 409, &json!({ "error": err.to_string() })).await
+                    }
+                }
+            }
+            None => write_http(&mut stream, 404, &json!({ "error": "workflows disabled" })).await,
+        },
+        ("POST", "/workflows/cancel") => match &workflow_hooks {
+            Some(hooks) => {
+                let req_v = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+                let run_id = req_v.get("runId").and_then(Value::as_str).unwrap_or("");
+                let reason = req_v
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("operator_cancelled");
+                match hooks.cancel_run(run_id, reason) {
+                    Ok(v) => write_http(&mut stream, 200, &v).await,
+                    Err(err) => {
+                        write_http(&mut stream, 400, &json!({ "error": err.to_string() })).await
+                    }
+                }
+            }
+            None => write_http(&mut stream, 404, &json!({ "error": "workflows disabled" })).await,
+        },
+        ("POST", "/workflows/approve") => match &workflow_hooks {
+            Some(hooks) => {
+                let req_v = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
+                let run_id = req_v.get("runId").and_then(Value::as_str).unwrap_or("");
+                match hooks.approve_run(run_id) {
+                    Ok(v) => write_http(&mut stream, 200, &v).await,
+                    Err(err) => {
+                        write_http(&mut stream, 403, &json!({ "error": err.to_string() })).await
+                    }
+                }
+            }
+            None => write_http(&mut stream, 404, &json!({ "error": "workflows disabled" })).await,
+        },
         _ => write_http(&mut stream, 404, &json!({ "error": "not found" })).await,
     }
     Ok(())
+}
+
+fn query_param(query: &str, key: &str) -> Option<String> {
+    if query.is_empty() {
+        return None;
+    }
+    for pair in query.split('&') {
+        if let Some((k, v)) = pair.split_once('=')
+            && k == key
+        {
+            return Some(percent_decode(v));
+        }
+    }
+    None
+}
+
+fn percent_decode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'+' {
+            out.push(' ');
+            i += 1;
+        } else if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(hex) = u8::from_str_radix(&input[i + 1..i + 3], 16)
+        {
+            out.push(hex as char);
+            i += 3;
+        } else {
+            out.push(bytes[i] as char);
+            i += 1;
+        }
+    }
+    out
 }
 
 /// Builds isolated per-role Pi launch configurations and verifies effective tool inventories.

@@ -1,6 +1,9 @@
 // Thin scoped Pi 0.85.1 extension bridging authorized tools, context injection,
-// capability activation, compaction checkpoints, and fail-closed safety hooks to Rust.
-// Security decisions are enforced in Rust; this extension contains zero policy or scheduler logic.
+// capability activation, compaction checkpoints, native workflow slash commands, and fail-closed safety hooks to Rust.
+// Security decisions and workflow orchestration live in Rust; this extension contains zero policy or scheduler logic.
+
+import * as crypto from "node:crypto";
+import * as fs from "node:fs";
 
 interface ToolDescriptor {
   serverId: string;
@@ -13,6 +16,7 @@ interface ToolDescriptor {
 interface ToolsResponse {
   tools: ToolDescriptor[];
   runtimeEnabled?: boolean;
+  workflowsEnabled?: boolean;
 }
 
 interface PiToolInfo {
@@ -47,17 +51,48 @@ interface PiHeader {
   invalidate(): void;
 }
 
+interface WorkflowCatalogItem {
+  id: string;
+  wf_id: string;
+  command: string;
+  resolved_command: string;
+  resolved_aliases?: string[];
+  priority: string;
+  mutation_class: string;
+  available_for_role: boolean;
+  argument_hint: string;
+  summary: string;
+  stages?: string[];
+  required_artifacts?: string[];
+}
+
+interface WorkflowCatalogPayload {
+  workflows?: WorkflowCatalogItem[];
+}
+
 interface PiSessionStartContext {
   mode: "tui" | "rpc" | "json" | "print";
   abort?: () => void;
   ui: {
     setHeader(factory: (tui: unknown, theme: PiHeaderTheme) => PiHeader): void;
     setStatus(key: string, text: string | undefined): void;
+    setWidget?(key: string, content: string[] | undefined): void;
+    notify?(message: string, level?: string): void;
+    select?(title: string, options: string[]): Promise<string | undefined>;
+    setEditorText?(text: string): void;
   };
 }
 
 interface PiRuntimeContext {
+  mode?: "tui" | "rpc" | "json" | "print";
   abort?: () => void;
+  ui?: {
+    setStatus?(key: string, text: string | undefined): void;
+    setWidget?(key: string, content: string[] | undefined): void;
+    notify?(message: string, level?: string): void;
+    select?(title: string, options: string[]): Promise<string | undefined>;
+    setEditorText?(text: string): void;
+  };
 }
 
 interface PiExtensionAPI {
@@ -129,6 +164,25 @@ interface PiExtensionAPI {
   getActiveTools(): string[];
   getAllTools(): PiToolInfo[];
   setActiveTools(names: string[]): void;
+  registerCommand?(
+    name: string,
+    options: {
+      description?: string;
+      getArgumentCompletions?: (
+        argumentPrefix: string
+      ) => Promise<Array<{ value: string; label: string; description?: string }> | null>;
+      handler: (args: string, ctx: PiRuntimeContext) => Promise<void>;
+    }
+  ): void;
+  sendMessage?(
+    message: {
+      customType: string;
+      content: string;
+      display: boolean;
+      details?: unknown;
+    },
+    options?: { triggerTurn?: boolean; deliverAs?: "steer" | "followUp" | "nextTurn" }
+  ): void;
 }
 
 const MAX_TOOL_OUTPUT_BYTES = 64 * 1024;
@@ -152,7 +206,10 @@ function sanitizeBoundedText(input: string): { text: string; redacted: boolean; 
   return { text: out, redacted, truncated };
 }
 
-function showOhMyFaveHeader(ui: PiSessionStartContext["ui"]): void {
+function showOhMyFaveHeader(
+  ui: PiSessionStartContext["ui"],
+  workflowCatalog: WorkflowCatalogItem[] = []
+): void {
   const role = process.env.HARNESS_INTERACTIVE_ROLE ?? "";
   const scope = /^[a-z-]{1,24}$/.test(role) ? `${role} · Tool preview` : "Tool preview";
 
@@ -181,7 +238,7 @@ function showOhMyFaveHeader(ui: PiSessionStartContext["ui"]): void {
         ];
       }
 
-      return [
+      const baseLines = [
         "",
         accent("╭──────╮"),
         `${accent("│ ▛▀▀  │")}  ${name("OhMyFAVE")}`,
@@ -190,6 +247,20 @@ function showOhMyFaveHeader(ui: PiSessionStartContext["ui"]): void {
         `${accent("╰──────╯")}  ${hint("/", "Commands")}    ${hint("/quit", "Back to launcher")}`,
         "",
       ];
+
+      if (workflowCatalog.length > 0 && width >= 78) {
+        const p0 = workflowCatalog
+          .filter((w) => w.priority === "P0")
+          .slice(0, 5)
+          .map((w) => `/${w.resolved_command}${w.available_for_role ? "" : " (locked)"}`);
+        baseLines.splice(
+          baseLines.length - 1,
+          0,
+          `${accent("Engineering Workflows:")} ${muted(p0.join("  "))}  ${hint("/workflows", "Browse all")}`
+        );
+      }
+
+      return baseLines;
     },
     invalidate() {},
   }));
@@ -205,7 +276,190 @@ export default function harnessBridge(pi: PiExtensionAPI): void {
   }
 
   const authorizedTools = new Map<string, ToolDescriptor>();
+  const registeredCommands = new Set<string>();
+  let workflowCatalog: WorkflowCatalogItem[] = [];
   let runtimeEnabled = false;
+
+  async function getGateway(
+    path: string,
+    signal?: AbortSignal
+  ): Promise<{ ok: boolean; status: number; json: any; text: string }> {
+    const res = await fetch(`${gatewayUrl}${path}`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${sessionToken}`,
+      },
+      signal,
+    });
+    const text = await res.text();
+    let parsed: any = null;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = null;
+    }
+    return { ok: res.ok, status: res.status, json: parsed, text };
+  }
+
+  function renderWorkflowReceipt(ctx: PiRuntimeContext, title: string, data: any, isOk: boolean): void {
+    const cleanText = sanitizeBoundedText(
+      typeof data === "string" ? data : JSON.stringify(data, null, 2)
+    ).text;
+    const shortLine = data?.run_id
+      ? `${data.resolved_command ?? title} [${data.run_id}] state=${data.state ?? "unknown"} verdict=${data.verdict ?? "-"}`
+      : `${title}: ${cleanText.slice(0, 120)}`;
+    if (ctx.mode === "tui") {
+      ctx.ui?.setStatus?.("ohmyfave", `✦ ${shortLine}`);
+      ctx.ui?.setWidget?.("ohmyfave-workflow", shortLine.split("\n"));
+    }
+    ctx.ui?.notify?.(shortLine, isOk ? "info" : "warning");
+    pi.sendMessage?.(
+      {
+        customType: "ohmyfave-workflow-receipt",
+        content: `[OhMyFAVE Workflow Receipt] ${shortLine}\n\n${cleanText}`,
+        display: true,
+        details: data,
+      },
+      { triggerTurn: false }
+    );
+  }
+
+  function registerWorkflowCommands(items: WorkflowCatalogItem[]): void {
+    if (typeof pi.registerCommand !== "function" || items.length === 0) {
+      return;
+    }
+
+    const fetchCompletions = async (cmdName: string, argumentPrefix: string) => {
+      try {
+        const resp = await getGateway(
+          `/workflows/completions?command=${encodeURIComponent(cmdName)}&prefix=${encodeURIComponent(argumentPrefix)}`
+        );
+        if (!resp.ok || !Array.isArray(resp.json?.items)) {
+          return null;
+        }
+        return resp.json.items.map((entry: any) => ({
+          value: String(entry.value ?? entry),
+          label: String(entry.label ?? entry.value ?? entry),
+          description: entry.description ? String(entry.description) : undefined,
+        }));
+      } catch {
+        return null;
+      }
+    };
+
+    for (const item of items) {
+      const names = [item.resolved_command, ...(item.resolved_aliases ?? [])];
+      for (const cmdName of names) {
+        if (registeredCommands.has(cmdName)) {
+          continue;
+        }
+        registeredCommands.add(cmdName);
+        const lockNote = item.available_for_role ? "" : " [role-restricted]";
+        pi.registerCommand(cmdName, {
+          description: `[${item.wf_id}] ${item.summary}${item.argument_hint ? ` (${item.argument_hint})` : ""}${lockNote}`,
+          getArgumentCompletions: (prefix) => fetchCompletions(item.resolved_command, prefix),
+          handler: async (args, ctx) => {
+            const requestId = crypto.randomUUID();
+            const resp = await postGateway("/workflows/run", {
+              command: item.resolved_command,
+              args: args ?? "",
+              requestId,
+            });
+            renderWorkflowReceipt(
+              ctx,
+              `/${cmdName}`,
+              resp.json ?? resp.text,
+              resp.ok
+            );
+          },
+        });
+      }
+    }
+
+    if (!registeredCommands.has("workflows")) {
+      registeredCommands.add("workflows");
+      pi.registerCommand("workflows", {
+        description: "Browse OhMyFAVE bundled engineering workflows and prefill editor without auto-executing",
+        handler: async (args, ctx) => {
+          const q = (args ?? "").trim().toLowerCase();
+          const filtered = workflowCatalog.filter(
+            (w) =>
+              !q ||
+              w.resolved_command.toLowerCase().includes(q) ||
+              w.summary.toLowerCase().includes(q) ||
+              w.wf_id.toLowerCase().includes(q)
+          );
+          if (ctx.mode === "tui" && ctx.ui?.select && ctx.ui?.setEditorText) {
+            const options = filtered.map(
+              (w) =>
+                `/${w.resolved_command} ${w.argument_hint} — ${w.summary} [${w.mutation_class}${w.available_for_role ? "" : ", locked"}]`
+            );
+            const picked = await ctx.ui.select("Engineering Workflows (prefills editor)", options);
+            if (picked) {
+              const cmd = picked.split(" ")[0];
+              ctx.ui.setEditorText(`${cmd} `);
+            }
+            return;
+          }
+          renderWorkflowReceipt(ctx, "/workflows", { count: filtered.length, workflows: filtered }, true);
+        },
+      });
+    }
+
+    if (!registeredCommands.has("workflow-status")) {
+      registeredCommands.add("workflow-status");
+      pi.registerCommand("workflow-status", {
+        description: "Inspect persisted OhMyFAVE workflow run state and evidence",
+        getArgumentCompletions: (prefix) => fetchCompletions("workflow-status", prefix),
+        handler: async (args, ctx) => {
+          const rid = (args ?? "").trim();
+          const path = rid ? `/workflows/status?run_id=${encodeURIComponent(rid)}` : "/workflows/status";
+          const resp = await getGateway(path);
+          renderWorkflowReceipt(ctx, "/workflow-status", resp.json ?? resp.text, resp.ok);
+        },
+      });
+    }
+
+    if (!registeredCommands.has("workflow-resume")) {
+      registeredCommands.add("workflow-resume");
+      pi.registerCommand("workflow-resume", {
+        description: "Re-verify workspace revision and resume an interrupted or paused workflow run",
+        getArgumentCompletions: (prefix) => fetchCompletions("workflow-resume", prefix),
+        handler: async (args, ctx) => {
+          const resp = await postGateway("/workflows/resume", { runId: (args ?? "").trim() });
+          renderWorkflowReceipt(ctx, "/workflow-resume", resp.json ?? resp.text, resp.ok);
+        },
+      });
+    }
+
+    if (!registeredCommands.has("workflow-cancel")) {
+      registeredCommands.add("workflow-cancel");
+      pi.registerCommand("workflow-cancel", {
+        description: "Cancel an active OhMyFAVE workflow run cleanly",
+        getArgumentCompletions: (prefix) => fetchCompletions("workflow-cancel", prefix),
+        handler: async (args, ctx) => {
+          const resp = await postGateway("/workflows/cancel", {
+            runId: (args ?? "").trim(),
+            reason: "operator_slash_cancel",
+          });
+          renderWorkflowReceipt(ctx, "/workflow-cancel", resp.json ?? resp.text, resp.ok);
+        },
+      });
+    }
+  }
+
+  const catalogPath = process.env.HARNESS_WORKFLOW_CATALOG_PATH;
+  if (catalogPath && fs.existsSync(catalogPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(catalogPath, "utf8")) as WorkflowCatalogPayload;
+      if (Array.isArray(parsed.workflows)) {
+        workflowCatalog = parsed.workflows;
+        registerWorkflowCommands(workflowCatalog);
+      }
+    } catch {
+      // Ignore malformed preloaded file; session_start fetches authoritative gateway catalog.
+    }
+  }
 
   async function postGateway(
     path: string,
@@ -438,7 +692,7 @@ export default function harnessBridge(pi: PiExtensionAPI): void {
 
   pi.on("session_start", async (_event, ctx) => {
     if (ctx.mode === "tui") {
-      showOhMyFaveHeader(ctx.ui);
+      showOhMyFaveHeader(ctx.ui, workflowCatalog);
     }
 
     const res = await fetch(`${gatewayUrl}/tools`, {
@@ -452,6 +706,21 @@ export default function harnessBridge(pi: PiExtensionAPI): void {
     }
     const payload = (await res.json()) as ToolsResponse;
     runtimeEnabled = Boolean(payload.runtimeEnabled);
+
+    if (payload.workflowsEnabled && workflowCatalog.length === 0) {
+      try {
+        const wfRes = await getGateway("/workflows/catalog");
+        if (wfRes.ok && Array.isArray(wfRes.json?.workflows)) {
+          workflowCatalog = wfRes.json.workflows as WorkflowCatalogItem[];
+          registerWorkflowCommands(workflowCatalog);
+          if (ctx.mode === "tui") {
+            showOhMyFaveHeader(ctx.ui, workflowCatalog);
+          }
+        }
+      } catch {
+        // Ignore transient catalog lookup failures without crashing session_start.
+      }
+    }
     const activeNames: string[] = [];
 
     for (const tool of payload.tools) {

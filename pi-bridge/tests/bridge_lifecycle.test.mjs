@@ -129,3 +129,103 @@ test("bridge blocks user_bash, redacts secrets, aborts context on gateway reject
   );
   assert.equal(aborted, true);
 });
+
+test("bridge registers native workflow commands, dispatches /plan once, and pre-fills /workflows without auto-launch", async (t) => {
+  process.env.HARNESS_GATEWAY_URL = "http://127.0.0.1:2";
+  process.env.HARNESS_SESSION_TOKEN = "wf-token";
+
+  const posted = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const s = String(url);
+    if (s.endsWith("/tools")) {
+      return Response.json({ runtimeEnabled: true, workflowsEnabled: true, tools: [] });
+    }
+    if (s.endsWith("/workflows/catalog")) {
+      return Response.json({
+        workflows: [
+          {
+            id: "plan",
+            wf_id: "WF-02",
+            command: "plan",
+            resolved_command: "plan",
+            resolved_aliases: [],
+            priority: "P0",
+            mutation_class: "scoped_local_write",
+            available_for_role: true,
+            argument_hint: "<brief-or-path>",
+            summary: "Create validated plan",
+          },
+        ],
+      });
+    }
+    if (s.endsWith("/workflows/run")) {
+      posted.push(JSON.parse(init.body));
+      return Response.json({
+        run_id: "wf-plan-1",
+        resolved_command: "plan",
+        state: "waiting_approval",
+        verdict: "pending",
+      });
+    }
+    return Response.json({ ok: true });
+  });
+
+  const handlers = new Map();
+  const commands = new Map();
+  const sentMessages = [];
+  let editorText = "";
+
+  harnessBridge({
+    on: (event, handler) => handlers.set(event, handler),
+    registerTool: () => {},
+    registerCommand: (name, opts) => commands.set(name, opts),
+    sendMessage: (msg, opts) => sentMessages.push({ msg, opts }),
+    setActiveTools: () => {},
+    getActiveTools: () => [],
+    getAllTools: () => [],
+  });
+
+  await handlers.get("session_start")(
+    { reason: "startup" },
+    {
+      mode: "tui",
+      ui: {
+        setHeader: () => {},
+        setStatus: () => {},
+        setWidget: () => {},
+        notify: () => {},
+        select: async (_title, opts) => opts[0],
+        setEditorText: (txt) => {
+          editorText = txt;
+        },
+      },
+    }
+  );
+
+  assert.ok(commands.has("plan"));
+  assert.ok(commands.has("workflows"));
+  assert.ok(commands.has("workflow-status"));
+  assert.ok(commands.has("workflow-resume"));
+  assert.ok(commands.has("workflow-cancel"));
+
+  await commands.get("workflows").handler("", {
+    mode: "tui",
+    ui: {
+      select: async (_title, opts) => opts[0],
+      setEditorText: (txt) => {
+        editorText = txt;
+      },
+    },
+  });
+  assert.equal(editorText, "/plan ");
+  assert.equal(posted.length, 0);
+
+  await commands.get("plan").handler("Build password reset", {
+    mode: "rpc",
+    ui: { notify: () => {} },
+  });
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].command, "plan");
+  assert.equal(posted[0].args, "Build password reset");
+  assert.equal(sentMessages[0].opts.triggerTurn, false);
+});

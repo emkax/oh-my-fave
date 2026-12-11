@@ -8,7 +8,7 @@ pub mod runtime_hooks;
 
 pub use factory::{
     BridgeToolDescriptor, GatewayHttpServer, GuardedSessionMaterialization, ReportedInventory,
-    ReportedToolInfo, RoleSessionFactory, RuntimeGatewayHooks,
+    ReportedToolInfo, RoleSessionFactory, RuntimeGatewayHooks, WorkflowGatewayHooks,
 };
 pub use pool::{PoolMetrics, WarmSessionKey, WarmSessionPool};
 pub use protocol::{

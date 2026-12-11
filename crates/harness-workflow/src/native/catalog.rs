@@ -503,6 +503,24 @@ pub fn validate_workflow_args(raw: &str) -> Result<String> {
             trimmed.len()
         )));
     }
+    if trimmed.contains("../")
+        || trimmed.contains("..\\")
+        || trimmed.split(['/', '\\', ' ']).any(|seg| seg == "..")
+    {
+        return Err(HarnessError::Validation(
+            "workflow arguments contain forbidden path traversal segment '..'".into(),
+        ));
+    }
+    if trimmed.contains("$(")
+        || trimmed.contains("&&")
+        || trimmed.contains("||")
+        || trimmed.contains('`')
+        || trimmed.contains("; ")
+    {
+        return Err(HarnessError::Validation(
+            "workflow arguments contain forbidden shell meta-syntax".into(),
+        ));
+    }
     Ok(trimmed.to_string())
 }
 

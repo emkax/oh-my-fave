@@ -48,6 +48,25 @@ Inside the **OhMyFAVE** TUI (`1`–`6` or `Tab` between **Agent Launcher**, **Li
 - Interactive Pi starts with `--no-builtin-tools --no-extensions --no-skills --no-approve --offline` and uses a per-session localhost gateway.
 - See [Runtime Audit](docs/runtime/runtime-audit.md), [Pi Specialization ADR](docs/adr/0004-pi-runtime-specialization.md), [B0/B1 Benchmark Report](docs/runtime/benchmark-report.md), and [Operator Guide](docs/runtime/operator-guide.md).
 
+## Native Bundled Engineering Workflows
+
+OhMyFAVE ships 15 versioned engineering workflows directly inside both the customized **Pi `0.85.1`** slash runtime (`pi-bridge/src/harness-bridge.ts`) and the Rust TUI/CLI through the single authoritative Rust `NativeWorkflowEngine`:
+
+- **P0 Core Delivery (`WF-01`..`WF-08`):** `/onboard`, `/plan`, `/feature`, `/implement`, `/debug` (`/fix`), `/test`, `/review`, `/review-loop`
+- **P1 Engineering & Operations (`WF-09`..`WF-15`):** `/optimize`, `/refactor`, `/audit`, `/design`, `/sync-project`, `/release` (`/ship`), `/document`
+- **Controls & Rollback:** `/workflows`, `/workflow-status`, `/workflow-resume`, `/workflow-cancel`; opt out cleanly via `--workflows-mode disabled` (`OHMYFAVE_WORKFLOWS_MODE=disabled`).
+- **CLI Parity:**
+  ```sh
+  ohmyfave workflows list
+  ohmyfave workflows inspect plan
+  ohmyfave workflows run /onboard --role god-mode --dir .
+  ohmyfave workflows status
+  ohmyfave workflows approve <run-id> --dir .
+  ohmyfave workflows resume <run-id> --dir .
+  ohmyfave workflows cancel <run-id> --dir .
+  ```
+- See [Workflow Catalog](docs/workflows/catalog.md), [Workflow Operator Guide](docs/workflows/operator-guide.md), [Workflow Benchmark Report](docs/workflows/benchmark-report.md), and [Workflow Audit](docs/workflows/workflow-audit.md).
+
 ## CLI Subcommands & Templates
 
 ```sh

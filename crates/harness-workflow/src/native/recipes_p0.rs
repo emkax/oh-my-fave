@@ -1041,15 +1041,19 @@ fn execute_test(engine: &NativeWorkflowEngine, record: &mut WorkflowRunRecord) -
 }
 
 pub fn scan_workspace_review_findings(ws: &Path, scope_arg: &str) -> Result<Vec<ReviewFinding>> {
-    let target_dir = if scope_arg.trim().is_empty() {
+    let trimmed = scope_arg.trim();
+    let target_dir = if trimmed.is_empty() {
         ws.to_path_buf()
+    } else if let Ok(confined) = harness_workspace::resolve_confined_path(ws, trimmed) {
+        confined
+    } else if trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '/' | '.' | ' '))
+    {
+        let first = trimmed.split_whitespace().next().unwrap_or("");
+        harness_workspace::resolve_confined_path(ws, first).unwrap_or_else(|_| ws.to_path_buf())
     } else {
-        let candidate = ws.join(scope_arg.trim());
-        if !candidate.exists() {
-            ws.to_path_buf()
-        } else {
-            candidate
-        }
+        ws.to_path_buf()
     };
 
     let mut files = Vec::new();

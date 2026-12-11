@@ -1,0 +1,25 @@
+{
+  "environment": {
+    "arch": "x86_64",
+    "live_github_credentials": false,
+    "live_llm_benchmarks": "skipped_no_credentials",
+    "live_llm_credentials": false,
+    "os": "windows"
+  },
+  "generated_at": "2026-12-11T17:29:35.368008100Z",
+  "metrics": {
+    "catalog_load_resolve_md_p50_ms": 13.9684,
+    "catalog_load_resolve_md_p95_ms": 24.5145,
+    "feature_cold_plan_tokens_est": 1244,
+    "feature_plan_reuse_token_reduction_pct": 99.19614147909968,
+    "feature_reused_plan_tokens_est": 10,
+    "onboard_cold_ms": 247.8314,
+    "onboard_warm_p50_ms": 193.7456,
+    "review_p50_ms": 183.7826,
+    "review_p95_ms": 216.54139999999998,
+    "tui_render_p50_ms": 4.9934,
+    "tui_render_p95_ms": 37.1766,
+    "zero_llm_catalog_llm_calls": 0
+  },
+  "schema_version": 1
+}

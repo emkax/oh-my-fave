@@ -286,3 +286,19 @@ fn tui_renders_workflow_catalog_timeline_palette_and_enforces_workspace_fs_backe
 
     let _ = fs::remove_dir_all(&base);
 }
+
+#[test]
+fn docs_workflows_catalog_matches_generated_reference() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let doc = fs::read_to_string(root.join("docs").join("workflows").join("catalog.md"))
+        .unwrap()
+        .replace("\r\n", "\n");
+    let expected = harness_workflow::WorkflowCatalog::load_embedded_defaults()
+        .unwrap()
+        .render_markdown_reference();
+    assert_eq!(doc.trim_end(), expected.trim_end());
+}

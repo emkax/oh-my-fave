@@ -1,5 +1,6 @@
 //! PM intake/generation, DAG scheduler, specialist execution, QA verification, and recovery.
 
+pub mod completion;
 pub mod documents;
 pub mod god_mode;
 pub mod intake;
@@ -13,6 +14,10 @@ pub mod specialists;
 pub mod templates;
 pub mod verification;
 
+pub use completion::{
+    CompletionEvalInput, CompletionGate, CompletionProposal, CompletionVerdict, GateRepairTracker,
+    StructuredRoleHandoff,
+};
 pub use documents::{
     ParsedDocument, ParsedPdf, ParsedSheet, ParsedSpreadsheet, build_minimal_pdf_bytes,
     parse_docx_bytes, parse_pdf_bytes, parse_xlsx_bytes, write_docx_bytes, write_xlsx_bytes,

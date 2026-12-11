@@ -1,3 +1,6 @@
+pub mod read_model;
+pub mod views;
+
 use std::fs;
 use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
@@ -21,14 +24,20 @@ use harness_pi::{GatewayHttpServer, PINNED_PI_VERSION, RoleSessionFactory};
 use harness_policy::{DefaultPolicyEngine, Redactor, RoleProfile};
 use harness_store::{ProjectRecord, RunRecord, SqliteStore};
 use harness_workspace::IsolationProbe;
+use ratatui::Terminal;
 use ratatui::backend::{Backend, CrosstermBackend, TestBackend};
-use ratatui::layout::{Constraint, Direction, Layout};
-use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, List, ListItem, Paragraph, Tabs, Wrap};
-use ratatui::{Frame, Terminal};
 use serde_json::{Value, json};
 use uuid::Uuid;
+
+pub use read_model::{
+    CancelTarget, CompactToolRecord, CriticalNotice, CriticalNoticeKind, PmRevisionDiff,
+    RecoveryState, SLASH_COMMANDS, ShaQaMatrixRow, SlashCommandEntry, SteerMode, SteeringQueueItem,
+    TuiEventReducer, TuiReadModel, UiPromptModal, UiPromptModalKind, UsageDisplay,
+    WorkerProjection,
+};
+pub use views::draw_ui;
+
+const EMBEDDED_BRIDGE_TS: &str = include_str!("../../../../pi-bridge/src/harness-bridge.ts");
 
 struct InteractiveMcpBackend;
 
@@ -38,53 +47,52 @@ impl McpBackend for InteractiveMcpBackend {
             "server": server_id,
             "tool": tool_name,
             "arguments": arguments,
-            "mode": "ohmyfave-interactive-gateway",
+            "mode": "ohmyfave-interactive-gateway"
         }))
     }
 
     fn read_resource(&self, server_id: &str, uri: &str) -> Result<Value> {
-        Ok(json!({
-            "server": server_id,
-            "uri": uri,
-            "mode": "ohmyfave-interactive-gateway",
-        }))
+        Ok(json!({ "server": server_id, "uri": uri }))
     }
 }
 
-const EMBEDDED_BRIDGE_TS: &str = include_str!("../../../pi-bridge/src/harness-bridge.ts");
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TuiTab {
-    Launcher = 0,
-    DagTickets = 1,
-    ApprovalsQa = 2,
-    DoctorAudit = 3,
+    Launcher,
+    DagTickets,
+    ApprovalsQa,
+    DoctorAudit,
+    ContextTools,
+    GodModeQa,
 }
 
 impl TuiTab {
-    pub const ALL: [Self; 4] = [
-        Self::Launcher,
-        Self::DagTickets,
-        Self::ApprovalsQa,
-        Self::DoctorAudit,
+    pub const ALL: [TuiTab; 6] = [
+        TuiTab::Launcher,
+        TuiTab::DagTickets,
+        TuiTab::ApprovalsQa,
+        TuiTab::DoctorAudit,
+        TuiTab::ContextTools,
+        TuiTab::GodModeQa,
     ];
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|t| *t == self).unwrap_or(0)
+    }
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::Launcher => "1 Agent Launcher",
-            Self::DagTickets => "2 Live DAG & Tickets",
-            Self::ApprovalsQa => "3 Approvals & QA",
-            Self::DoctorAudit => "4 Doctor & Audit",
+            TuiTab::Launcher => "1 Agent Launcher",
+            TuiTab::DagTickets => "2 Live DAG & Tickets",
+            TuiTab::ApprovalsQa => "3 Approvals & QA",
+            TuiTab::DoctorAudit => "4 Doctor & Audit",
+            TuiTab::ContextTools => "5 Context & Tools",
+            TuiTab::GodModeQa => "6 God Mode & QA",
         }
     }
 
     pub fn from_index(idx: usize) -> Self {
-        match idx % 4 {
-            0 => Self::Launcher,
-            1 => Self::DagTickets,
-            2 => Self::ApprovalsQa,
-            _ => Self::DoctorAudit,
-        }
+        Self::ALL[idx % Self::ALL.len()]
     }
 }
 
@@ -102,7 +110,6 @@ pub struct DoctorSummary {
     pub llm_key_present: bool,
 }
 
-#[derive(Debug, Clone)]
 pub struct TuiState {
     pub project_id: String,
     pub workspace_dir: PathBuf,
@@ -116,6 +123,7 @@ pub struct TuiState {
     pub tool_events_count: usize,
     pub gate_results_count: usize,
     pub doctor: DoctorSummary,
+    pub read_model: TuiReadModel,
     pub status_message: String,
 }
 
@@ -149,6 +157,7 @@ impl TuiState {
             tool_events_count: 0,
             gate_results_count: 0,
             doctor: probe_doctor(workspace_dir),
+            read_model: TuiReadModel::default(),
             status_message:
                 "Ready. Press Enter to launch guarded interactive Pi or 'o' for offline preview."
                     .into(),
@@ -211,7 +220,7 @@ impl TuiState {
     }
 
     pub fn next_tab(&mut self) {
-        self.active_tab = TuiTab::from_index(self.active_tab as usize + 1);
+        self.active_tab = TuiTab::from_index(self.active_tab.index() + 1);
     }
 
     fn record_operator_approval(&mut self) -> Result<()> {
@@ -323,272 +332,6 @@ fn find_pi_program() -> Option<String> {
     None
 }
 
-pub fn draw_ui(frame: &mut Frame<'_>, state: &TuiState) {
-    let root = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(3),
-            Constraint::Length(3),
-            Constraint::Min(10),
-            Constraint::Length(3),
-        ])
-        .split(frame.area());
-
-    let banner = Paragraph::new(Line::from(vec![
-        Span::styled(
-            " OhMyFAVE ",
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Cyan)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::raw(format!(
-            "  v{} | Pi {} | Project: {} | Workspace: {}",
-            env!("CARGO_PKG_VERSION"),
-            PINNED_PI_VERSION,
-            state.project_id,
-            state.workspace_dir.display()
-        )),
-    ]))
-    .block(
-        Block::default()
-            .borders(Borders::ALL)
-            .title("Control Plane"),
-    );
-    frame.render_widget(banner, root[0]);
-
-    let titles: Vec<Line<'_>> = TuiTab::ALL.iter().map(|t| Line::from(t.title())).collect();
-    let tabs = Tabs::new(titles)
-        .select(state.active_tab as usize)
-        .highlight_style(
-            Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD),
-        )
-        .block(Block::default().borders(Borders::ALL).title("Views"));
-    frame.render_widget(tabs, root[1]);
-
-    match state.active_tab {
-        TuiTab::Launcher => draw_launcher_tab(frame, root[2], state),
-        TuiTab::DagTickets => draw_dag_tab(frame, root[2], state),
-        TuiTab::ApprovalsQa => draw_approvals_tab(frame, root[2], state),
-        TuiTab::DoctorAudit => draw_doctor_tab(frame, root[2], state),
-    }
-
-    let footer = Paragraph::new(format!(
-        "{}\nKeys: [1-4/Tab] Views  [j/k] Select Role  [Enter] Launch Guarded Pi  [o] Offline Role Check  [a] Approve  [r] Refresh  [q] Quit",
-        state.status_message
-    ))
-    .block(Block::default().borders(Borders::ALL).title("Status & Keys"))
-    .wrap(Wrap { trim: true });
-    frame.render_widget(footer, root[3]);
-}
-
-fn draw_launcher_tab(frame: &mut Frame<'_>, area: ratatui::layout::Rect, state: &TuiState) {
-    let cols = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(38), Constraint::Percentage(62)])
-        .split(area);
-
-    let items: Vec<ListItem<'_>> = state
-        .roles
-        .iter()
-        .enumerate()
-        .map(|(i, rp)| {
-            let prefix = if i == state.selected_role_idx {
-                "> "
-            } else {
-                "  "
-            };
-            let style = if i == state.selected_role_idx {
-                Style::default()
-                    .fg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default()
-            };
-            ListItem::new(format!("{prefix}{}", rp.role)).style(style)
-        })
-        .collect();
-
-    let role_list = List::new(items).block(
-        Block::default()
-            .borders(Borders::ALL)
-            .title("Select Agent Role"),
-    );
-    frame.render_widget(role_list, cols[0]);
-
-    let detail = if let Some(rp) = state.selected_role() {
-        let caps: Vec<String> = rp
-            .allowed_capabilities
-            .iter()
-            .map(|c| format!("{c:?}"))
-            .collect();
-        let denied: Vec<String> = rp
-            .denied_capabilities
-            .iter()
-            .map(|c| format!("{c:?}"))
-            .collect();
-        let tools: Vec<String> = rp.allowed_tools.iter().cloned().collect();
-        let profiles: Vec<String> = rp.allowed_command_profiles.iter().cloned().collect();
-        format!(
-            "Role: {}\nDescription: {}\nSpawn Specialists: {} | Scoped Tools: {}\n\nAllowed Capabilities:\n  {}\n\nExplicitly Denied:\n  {}\n\nAllowed Command Profiles:\n  {}\n\nGuarded Pi Runtime Isolation:\n  --no-builtin-tools --no-extensions --no-skills --no-approve --offline\n  Scoped Bridge: harness-bridge.ts (127.0.0.1 ephemeral token)",
-            rp.role,
-            rp.description,
-            rp.can_spawn_specialists,
-            if tools.is_empty() {
-                "(none)".into()
-            } else {
-                tools.join(", ")
-            },
-            if caps.is_empty() {
-                "(none)".into()
-            } else {
-                caps.join(", ")
-            },
-            if denied.is_empty() {
-                "(default deny)".into()
-            } else {
-                denied.join(", ")
-            },
-            if profiles.is_empty() {
-                "(none)".into()
-            } else {
-                profiles.join(", ")
-            },
-        )
-    } else {
-        "No role profiles loaded.".into()
-    };
-
-    let detail_widget = Paragraph::new(detail)
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title("OhMyFAVE Role Policy & Pi Guard Contract"),
-        )
-        .wrap(Wrap { trim: true });
-    frame.render_widget(detail_widget, cols[1]);
-}
-
-fn draw_dag_tab(frame: &mut Frame<'_>, area: ratatui::layout::Rect, state: &TuiState) {
-    let mut lines = Vec::new();
-    lines.push(format!("Durable Runs ({}):", state.runs.len()));
-    for r in state.runs.iter().take(6) {
-        lines.push(format!(
-            "  - {} | role={} | status={:?} | plan={}",
-            r.id,
-            r.role,
-            r.status,
-            r.plan_id.as_ref().map(|p| p.as_str()).unwrap_or("-")
-        ));
-    }
-    if state.runs.is_empty() {
-        lines.push("  (no runs recorded yet; run `ohmyfave run --offline-demo`)".into());
-    }
-    lines.push(String::new());
-    lines.push(format!("Tickets ({}):", state.tickets.len()));
-    for t in state.tickets.iter().take(12) {
-        let deps = if t.dependencies.is_empty() {
-            "-".into()
-        } else {
-            t.dependencies
-                .iter()
-                .map(|d| d.as_str())
-                .collect::<Vec<_>>()
-                .join(",")
-        };
-        lines.push(format!(
-            "  - {} [{:?}] role={} deps=[{}] :: {}",
-            t.id, t.status, t.role, deps, t.title
-        ));
-    }
-    if state.tickets.is_empty() {
-        lines.push("  (no tickets recorded yet; run `ohmyfave plan --offline-mock`)".into());
-    }
-
-    let p = Paragraph::new(lines.join("\n"))
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title("Live Ticket DAG & Runs"),
-        )
-        .wrap(Wrap { trim: true });
-    frame.render_widget(p, area);
-}
-
-fn draw_approvals_tab(frame: &mut Frame<'_>, area: ratatui::layout::Rect, state: &TuiState) {
-    let mut lines = Vec::new();
-    lines.push(format!(
-        "Verification Gate Results: {} | Audited Tool Events: {}",
-        state.gate_results_count, state.tool_events_count
-    ));
-    lines.push(String::new());
-    lines.push(format!("Operator Approvals ({}):", state.approvals.len()));
-    for a in state.approvals.iter().take(12) {
-        let consumed = if a.consumed_at.is_some() {
-            "consumed"
-        } else {
-            "active"
-        };
-        lines.push(format!(
-            "  - {} [{}] op={} scope={} actor={}",
-            a.id, consumed, a.operation_type, a.scope, a.actor
-        ));
-    }
-    if state.approvals.is_empty() {
-        lines.push(
-            "  (no operator approvals recorded yet; press [a] to record a scoped session grant)"
-                .into(),
-        );
-    }
-
-    let p = Paragraph::new(lines.join("\n"))
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title("Approvals & Independent QA Gates"),
-        )
-        .wrap(Wrap { trim: true });
-    frame.render_widget(p, area);
-}
-
-fn draw_doctor_tab(frame: &mut Frame<'_>, area: ratatui::layout::Rect, state: &TuiState) {
-    let d = &state.doctor;
-    let body = format!(
-        "Environment & Security Readiness\n\n\
-         Git CLI:            {} ({})\n\
-         Pi CLI (0.85.1):    {} ({})\n\
-         Isolation Backend:  {} (verified={})\n\
-         Vetted MCP Servers: {}\n\
-         Loaded Skills:      {}\n\
-         GITHUB_TOKEN set:   {}\n\
-         LLM Key set:        {}\n\n\
-         Durable State Dir:  {}\n\
-         Fail-Closed Rule:   Unverified host environments cannot execute live external writes.",
-        if d.git_ok { "OK" } else { "MISSING" },
-        d.git_detail,
-        if d.pi_ok { "OK" } else { "CHECK" },
-        d.pi_detail,
-        d.isolation_kind,
-        d.isolation_verified,
-        d.mcp_count,
-        d.skills_count,
-        d.github_token_present,
-        d.llm_key_present,
-        state.state_dir.display(),
-    );
-
-    let p = Paragraph::new(body)
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title("Doctor & Fail-Closed Audit"),
-        )
-        .wrap(Wrap { trim: true });
-    frame.render_widget(p, area);
-}
-
 pub fn render_snapshot_lines(state: &TuiState, width: u16, height: u16) -> Result<Vec<String>> {
     let backend = TestBackend::new(width, height);
     let mut terminal = Terminal::new(backend).map_err(|e| HarnessError::Io(e.to_string()))?;
@@ -672,15 +415,86 @@ fn run_event_loop<B: Backend + io::Write>(
             if key.kind != KeyEventKind::Press {
                 continue;
             }
+            if state.read_model.active_modal.is_some() {
+                match key.code {
+                    KeyCode::Esc | KeyCode::Char('n') => {
+                        state.read_model.active_modal = None;
+                        state.status_message = "UI prompt declined by operator.".into();
+                    }
+                    KeyCode::Char('y') | KeyCode::Enter => {
+                        state.read_model.active_modal = None;
+                        state.status_message = "UI prompt confirmed explicitly by operator.".into();
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            if state.read_model.slash_palette_open {
+                match key.code {
+                    KeyCode::Esc => {
+                        state.read_model.slash_palette_open = false;
+                        state.read_model.slash_filter.clear();
+                    }
+                    KeyCode::Backspace => {
+                        state.read_model.slash_filter.pop();
+                    }
+                    KeyCode::Enter => {
+                        let first_cmd = state
+                            .read_model
+                            .filtered_slash_commands()
+                            .first()
+                            .map(|c| c.command);
+                        state.read_model.slash_palette_open = false;
+                        state.read_model.slash_filter.clear();
+                        match first_cmd {
+                            Some("/approve") => {
+                                let _ = state.record_operator_approval();
+                            }
+                            Some("/inspect") => state.active_tab = TuiTab::ContextTools,
+                            Some("/god") => state.active_tab = TuiTab::GodModeQa,
+                            Some("/recover") => {
+                                state.read_model.recovery = RecoveryState::Healthy;
+                                state.status_message =
+                                    "Recovery state acknowledged cleanly.".into();
+                            }
+                            Some("/quit") => break,
+                            Some(cmd) => {
+                                state.status_message = format!("Slash command queued: {cmd}");
+                            }
+                            None => {}
+                        }
+                    }
+                    KeyCode::Char(ch) => {
+                        state.read_model.slash_filter.push(ch);
+                    }
+                    _ => {}
+                }
+                continue;
+            }
             match key.code {
                 KeyCode::Char('q') | KeyCode::Esc => break,
+                KeyCode::Char('/') => {
+                    state.read_model.slash_palette_open = true;
+                    state.read_model.slash_filter.clear();
+                }
                 KeyCode::Char('1') => state.active_tab = TuiTab::Launcher,
                 KeyCode::Char('2') => state.active_tab = TuiTab::DagTickets,
                 KeyCode::Char('3') => state.active_tab = TuiTab::ApprovalsQa,
                 KeyCode::Char('4') => state.active_tab = TuiTab::DoctorAudit,
+                KeyCode::Char('5') => state.active_tab = TuiTab::ContextTools,
+                KeyCode::Char('6') => state.active_tab = TuiTab::GodModeQa,
                 KeyCode::Tab => state.next_tab(),
                 KeyCode::Down | KeyCode::Char('j') => state.next_role(),
                 KeyCode::Up | KeyCode::Char('k') => state.prev_role(),
+                KeyCode::Char('w') => state.read_model.cycle_worker(true),
+                KeyCode::Char('x') => state.read_model.toggle_latest_tool_expanded(),
+                KeyCode::Char('c') => {
+                    state.read_model.cycle_cancel_target();
+                    state.status_message = format!(
+                        "Cancel target selected: {}",
+                        state.read_model.cancel_target.label()
+                    );
+                }
                 KeyCode::Char('r') => {
                     state.refresh_store()?;
                     state.status_message = "Refreshed SQLite state and environment probes.".into();

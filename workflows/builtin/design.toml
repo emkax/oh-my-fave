@@ -1,0 +1,28 @@
+schema_version = 1
+id = "design"
+wf_id = "WF-12"
+version = "1.0.0"
+command = "design"
+aliases = []
+category = "architecture"
+priority = "P1"
+summary = "Evaluate architecture alternatives and produce an ADR and draft contracts without implementation."
+eligible_roles = ["god-mode", "project-manager", "back-end", "front-end"]
+mutation_class = "read_only"
+argument_hint = "<problem>"
+required_inputs = ["problem"]
+optional_inputs = ["constraints"]
+required_artifacts = ["DESIGN-ADR.md", "draft-contract.json"]
+
+[[stages]]
+id = "frame_constraints"
+kind = "deterministic"
+operation = "collect_architecture_constraints"
+depends_on = []
+
+[[stages]]
+id = "synthesize_adr"
+kind = "specialist"
+operation = "draft_adr_and_tradeoffs"
+role = "project-manager"
+depends_on = ["frame_constraints"]

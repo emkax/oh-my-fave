@@ -1,0 +1,34 @@
+schema_version = 1
+id = "review"
+wf_id = "WF-07"
+version = "1.0.0"
+command = "review"
+aliases = []
+category = "quality"
+priority = "P0"
+summary = "Inspect diff or ref and produce read-only findings without modifying product code."
+eligible_roles = ["testing", "god-mode", "back-end", "front-end"]
+mutation_class = "read_only"
+argument_hint = "[diff-or-ref]"
+required_inputs = []
+optional_inputs = ["diff_or_ref", "base_sha"]
+required_artifacts = ["REVIEW-FINDINGS.json"]
+
+[[stages]]
+id = "pin_diff"
+kind = "deterministic"
+operation = "pin_review_revision_and_diff"
+depends_on = []
+
+[[stages]]
+id = "inspect_diff"
+kind = "review"
+operation = "review_diff_read_only"
+role = "testing"
+depends_on = ["pin_diff"]
+
+[[stages]]
+id = "emit_report"
+kind = "deterministic"
+operation = "write_review_findings"
+depends_on = ["inspect_diff"]

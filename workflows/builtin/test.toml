@@ -1,0 +1,35 @@
+schema_version = 1
+id = "test"
+wf_id = "WF-06"
+version = "1.0.0"
+command = "test"
+aliases = []
+category = "quality"
+priority = "P0"
+summary = "Independently verify target behavior on an exact revision with reproducible evidence."
+eligible_roles = ["testing", "god-mode"]
+mutation_class = "tests_only"
+argument_hint = "<scope>"
+required_inputs = ["scope"]
+optional_inputs = ["profile", "target_sha"]
+required_artifacts = ["TEST-REPORT.md", "verification-results.json"]
+
+[[stages]]
+id = "derive_scenarios"
+kind = "specialist"
+operation = "derive_verification_scenarios"
+role = "testing"
+depends_on = []
+
+[[stages]]
+id = "run_suite"
+kind = "verification"
+operation = "execute_independent_verification"
+role = "testing"
+depends_on = ["derive_scenarios"]
+
+[[stages]]
+id = "map_criteria"
+kind = "deterministic"
+operation = "map_verification_to_criteria"
+depends_on = ["run_suite"]

@@ -1,0 +1,63 @@
+schema_version = 1
+id = "feature"
+wf_id = "WF-03"
+version = "1.0.0"
+command = "feature"
+aliases = []
+category = "delivery"
+priority = "P0"
+summary = "Deliver a feature end-to-end from approved plan through integrated verification and review."
+eligible_roles = ["god-mode", "back-end", "front-end"]
+mutation_class = "scoped_local_write"
+argument_hint = "<request-or-ticket>"
+required_inputs = ["request_or_ticket"]
+optional_inputs = ["plan_id", "dry_run"]
+max_repair_rounds = 3
+required_artifacts = ["feature-traceability.json"]
+
+[[stages]]
+id = "resolve"
+kind = "deterministic"
+operation = "resolve_plan_or_ticket"
+depends_on = []
+
+[[stages]]
+id = "plan_if_missing"
+kind = "subworkflow"
+operation = "generate_pm_plan_artifacts"
+workflow = "plan"
+role = "project-manager"
+depends_on = ["resolve"]
+condition = "approved_plan_missing"
+
+[[stages]]
+id = "approval"
+kind = "approval"
+operation = "verify_approved_plan_revision"
+depends_on = ["plan_if_missing"]
+
+[[stages]]
+id = "implement_dag"
+kind = "task_graph"
+operation = "dispatch_approved_tickets"
+depends_on = ["approval"]
+
+[[stages]]
+id = "integrate"
+kind = "deterministic"
+operation = "integrate_verified_changes"
+depends_on = ["implement_dag"]
+
+[[stages]]
+id = "verify_qa"
+kind = "verification"
+operation = "verify_integrated_revision"
+role = "testing"
+depends_on = ["integrate"]
+
+[[stages]]
+id = "review_gate"
+kind = "review"
+operation = "review_diff_read_only"
+role = "testing"
+depends_on = ["verify_qa"]

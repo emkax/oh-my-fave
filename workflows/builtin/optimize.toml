@@ -1,0 +1,28 @@
+schema_version = 1
+id = "optimize"
+wf_id = "WF-09"
+version = "1.0.0"
+command = "optimize"
+aliases = []
+category = "optimization"
+priority = "P1"
+summary = "Run bounded benchmark experiments; keep only candidates with verified improvement and passing guards."
+eligible_roles = ["god-mode", "back-end", "front-end"]
+mutation_class = "scoped_local_write"
+argument_hint = "<goal>"
+required_inputs = ["goal"]
+optional_inputs = ["benchmark_cmd", "noise_threshold_pct"]
+max_experiments = 5
+required_artifacts = ["experiments.jsonl", "OPTIMIZE-REPORT.md"]
+
+[[stages]]
+id = "baseline"
+kind = "benchmark"
+operation = "establish_benchmark_baseline"
+depends_on = []
+
+[[stages]]
+id = "experiment_loop"
+kind = "benchmark"
+operation = "run_bounded_optimization_experiments"
+depends_on = ["baseline"]

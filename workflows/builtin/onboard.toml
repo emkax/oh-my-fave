@@ -1,0 +1,34 @@
+schema_version = 1
+id = "onboard"
+wf_id = "WF-01"
+version = "1.0.0"
+command = "onboard"
+aliases = []
+category = "discovery"
+priority = "P0"
+summary = "Understand an existing repository and build a cached project map without editing app code."
+eligible_roles = ["god-mode", "project-manager", "back-end", "front-end", "testing"]
+mutation_class = "read_only"
+argument_hint = "[scope]"
+required_inputs = []
+optional_inputs = ["scope", "refresh"]
+required_artifacts = ["PROJECT-CONTEXT.md", "module-map.json"]
+
+[[stages]]
+id = "inspect_workspace"
+kind = "deterministic"
+operation = "inspect_repo_state"
+depends_on = []
+
+[[stages]]
+id = "synthesize_map"
+kind = "specialist"
+operation = "synthesize_project_context"
+role = "project-manager"
+depends_on = ["inspect_workspace"]
+
+[[stages]]
+id = "verify_references"
+kind = "deterministic"
+operation = "verify_manifest_references"
+depends_on = ["synthesize_map"]

@@ -1,0 +1,27 @@
+schema_version = 1
+id = "document"
+wf_id = "WF-15"
+version = "1.0.0"
+command = "document"
+aliases = []
+category = "documentation"
+priority = "P1"
+summary = "Update engineering documentation strictly from verified repository code, contracts, and commands."
+eligible_roles = ["project-manager", "god-mode", "back-end", "front-end", "testing"]
+mutation_class = "docs_only"
+argument_hint = "<scope>"
+required_inputs = ["scope"]
+optional_inputs = ["target_file"]
+required_artifacts = ["DOC-VALIDATION.md"]
+
+[[stages]]
+id = "inspect_code_surface"
+kind = "deterministic"
+operation = "inspect_code_and_catalog_docs"
+depends_on = []
+
+[[stages]]
+id = "update_scoped_docs"
+kind = "specialist"
+operation = "write_validated_documentation"
+depends_on = ["inspect_code_surface"]

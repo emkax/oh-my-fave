@@ -1,0 +1,41 @@
+schema_version = 1
+id = "implement"
+wf_id = "WF-04"
+version = "1.0.0"
+command = "implement"
+aliases = []
+category = "implementation"
+priority = "P0"
+summary = "Execute an approved ticket strictly within its role write scope and verification gate."
+eligible_roles = ["back-end", "front-end", "testing", "god-mode"]
+mutation_class = "scoped_local_write"
+argument_hint = "<ticket-id>"
+required_inputs = ["ticket_id"]
+optional_inputs = ["plan_id"]
+max_repair_rounds = 2
+required_artifacts = ["implementation-proposal.json", "verification-log.txt"]
+
+[[stages]]
+id = "resolve_ticket"
+kind = "deterministic"
+operation = "resolve_approved_ticket"
+depends_on = []
+
+[[stages]]
+id = "prepare_worktree"
+kind = "deterministic"
+operation = "acquire_isolated_worktree"
+depends_on = ["resolve_ticket"]
+
+[[stages]]
+id = "execute_specialist"
+kind = "specialist"
+operation = "execute_scoped_ticket"
+depends_on = ["prepare_worktree"]
+
+[[stages]]
+id = "verify_ticket"
+kind = "verification"
+operation = "evaluate_completion_gate"
+role = "testing"
+depends_on = ["execute_specialist"]

@@ -1,0 +1,27 @@
+schema_version = 1
+id = "audit"
+wf_id = "WF-11"
+version = "1.0.0"
+command = "audit"
+aliases = []
+category = "quality"
+priority = "P1"
+summary = "Assess security, correctness, architecture, and dependencies in read-only mode with evidence."
+eligible_roles = ["god-mode", "back-end", "front-end", "testing"]
+mutation_class = "read_only"
+argument_hint = "<scope>"
+required_inputs = ["scope"]
+optional_inputs = ["focus"]
+required_artifacts = ["AUDIT.md", "AUDIT-FINDINGS.json"]
+
+[[stages]]
+id = "surface_inventory"
+kind = "deterministic"
+operation = "inventory_audit_surfaces"
+depends_on = []
+
+[[stages]]
+id = "static_and_manual_audit"
+kind = "review"
+operation = "execute_security_and_arch_audit"
+depends_on = ["surface_inventory"]

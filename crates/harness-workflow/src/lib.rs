@@ -5,6 +5,7 @@ pub mod documents;
 pub mod god_mode;
 pub mod intake;
 pub mod integration;
+pub mod native;
 pub mod plan;
 pub mod pm;
 pub mod recovery;
@@ -30,6 +31,11 @@ pub use intake::{
 pub use integration::{
     DraftPrPreview, DraftPrTarget, IntegrationCoordinator, IntegrationOutcome, IntegrationRequest,
     ReviewPackage,
+};
+pub use native::{
+    CONTROL_SLASH_COMMANDS, MutationClass, PI_BUILTIN_COMMANDS, ResolvedWorkflowEntry,
+    StageCondition, StageKind, StageOperation, WORKFLOW_SCHEMA_VERSION, WorkflowCatalog,
+    WorkflowDefinition, WorkflowPriority, WorkflowStageSpec, validate_workflow_args,
 };
 pub use plan::{
     ValidatedPlanGraph, approve_plan_revision, ensure_plan_executable,

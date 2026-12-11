@@ -1,0 +1,36 @@
+schema_version = 1
+id = "refactor"
+wf_id = "WF-10"
+version = "1.0.0"
+command = "refactor"
+aliases = []
+category = "implementation"
+priority = "P1"
+summary = "Refactor target module structure cleanly while preserving observable API and behavior."
+eligible_roles = ["god-mode", "back-end", "front-end"]
+mutation_class = "scoped_local_write"
+argument_hint = "<scope>"
+required_inputs = ["scope"]
+optional_inputs = ["plan_id"]
+max_repair_rounds = 2
+required_artifacts = ["REFACTOR-PLAN.md", "behavior-preservation.json"]
+
+[[stages]]
+id = "characterize"
+kind = "verification"
+operation = "verify_baseline_behavior"
+role = "testing"
+depends_on = []
+
+[[stages]]
+id = "refactor_slice"
+kind = "specialist"
+operation = "apply_behavior_preserving_refactor"
+depends_on = ["characterize"]
+
+[[stages]]
+id = "verify_equivalence"
+kind = "verification"
+operation = "verify_regression_suite"
+role = "testing"
+depends_on = ["refactor_slice"]

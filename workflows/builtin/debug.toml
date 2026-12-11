@@ -1,0 +1,41 @@
+schema_version = 1
+id = "debug"
+wf_id = "WF-05"
+version = "1.0.0"
+command = "debug"
+aliases = ["fix"]
+category = "implementation"
+priority = "P0"
+summary = "Reproduce a defect, establish root cause, and verify a minimal scoped regression fix."
+eligible_roles = ["back-end", "front-end", "god-mode", "testing"]
+mutation_class = "scoped_local_write"
+argument_hint = "<bug-or-log>"
+required_inputs = ["bug_or_log"]
+optional_inputs = ["scope"]
+max_repair_rounds = 2
+required_artifacts = ["DEBUG-REPORT.md", "reproduction-evidence.json"]
+
+[[stages]]
+id = "redact_and_parse"
+kind = "deterministic"
+operation = "redact_untrusted_diagnostic_input"
+depends_on = []
+
+[[stages]]
+id = "reproduce"
+kind = "verification"
+operation = "reproduce_defect"
+depends_on = ["redact_and_parse"]
+
+[[stages]]
+id = "patch_fix"
+kind = "specialist"
+operation = "apply_minimal_scoped_fix"
+depends_on = ["reproduce"]
+
+[[stages]]
+id = "verify_fix"
+kind = "verification"
+operation = "verify_regression_suite"
+role = "testing"
+depends_on = ["patch_fix"]

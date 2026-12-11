@@ -1,0 +1,35 @@
+schema_version = 1
+id = "sync-project"
+wf_id = "WF-13"
+version = "1.0.0"
+command = "sync-project"
+aliases = []
+category = "operations"
+priority = "P1"
+summary = "Preview and idempotently synchronize approved plan tickets with GitHub Projects v2."
+eligible_roles = ["project-manager", "god-mode"]
+mutation_class = "approved_external"
+argument_hint = "[plan-id]"
+required_inputs = []
+optional_inputs = ["plan_id", "dry_run"]
+required_artifacts = ["SYNC-PREVIEW.json", "SYNC-REPORT.json"]
+
+[[stages]]
+id = "dry_run_preview"
+kind = "deterministic"
+operation = "generate_github_sync_preview"
+role = "project-manager"
+depends_on = []
+
+[[stages]]
+id = "sync_approval"
+kind = "approval"
+operation = "await_external_sync_approval"
+depends_on = ["dry_run_preview"]
+
+[[stages]]
+id = "apply_idempotent_sync"
+kind = "deterministic"
+operation = "execute_idempotent_github_sync"
+role = "project-manager"
+depends_on = ["sync_approval"]

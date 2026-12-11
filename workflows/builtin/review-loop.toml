@@ -1,0 +1,38 @@
+schema_version = 1
+id = "review-loop"
+wf_id = "WF-08"
+version = "1.0.0"
+command = "review-loop"
+aliases = []
+category = "quality"
+priority = "P0"
+summary = "Review, repair blocking findings, and re-verify in a bounded oscillation-checked loop."
+eligible_roles = ["god-mode", "back-end", "front-end"]
+mutation_class = "scoped_local_write"
+argument_hint = "[scope]"
+required_inputs = []
+optional_inputs = ["scope", "max_rounds"]
+max_repair_rounds = 3
+required_artifacts = ["REVIEW-LOOP-REPORT.json"]
+
+[[stages]]
+id = "initial_review"
+kind = "subworkflow"
+operation = "review_diff_read_only"
+workflow = "review"
+role = "testing"
+depends_on = []
+
+[[stages]]
+id = "bounded_repair"
+kind = "specialist"
+operation = "repair_blocking_findings"
+depends_on = ["initial_review"]
+condition = "blocking_findings_present"
+
+[[stages]]
+id = "reverify"
+kind = "verification"
+operation = "verify_regression_suite"
+role = "testing"
+depends_on = ["bounded_repair"]

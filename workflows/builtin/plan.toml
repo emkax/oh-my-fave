@@ -1,0 +1,40 @@
+schema_version = 1
+id = "plan"
+wf_id = "WF-02"
+version = "1.0.0"
+command = "plan"
+aliases = []
+category = "planning"
+priority = "P0"
+summary = "Convert a brief or to-create inputs into validated requirements, contracts, and tickets."
+eligible_roles = ["project-manager", "god-mode"]
+mutation_class = "scoped_local_write"
+argument_hint = "<brief-or-path>"
+required_inputs = ["brief_or_path"]
+optional_inputs = ["plan_id"]
+required_artifacts = ["REQUIREMENTS.md", "tickets.json", "traceability-matrix.csv", "manifest.json"]
+
+[[stages]]
+id = "intake"
+kind = "deterministic"
+operation = "inspect_to_create_inputs"
+depends_on = []
+
+[[stages]]
+id = "draft_plan"
+kind = "specialist"
+operation = "generate_pm_plan_artifacts"
+role = "project-manager"
+depends_on = ["intake"]
+
+[[stages]]
+id = "validate_dag"
+kind = "deterministic"
+operation = "validate_plan_and_dag"
+depends_on = ["draft_plan"]
+
+[[stages]]
+id = "await_approval"
+kind = "approval"
+operation = "await_plan_approval"
+depends_on = ["validate_dag"]

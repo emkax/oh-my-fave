@@ -1,6 +1,7 @@
-//! Pinned Pi 0.85.1 RPC transport, child supervisor, and role session factory.
+//! Pinned Pi 0.85.1 RPC transport, child supervisor, warm session pool, and role session factory.
 
 pub mod factory;
+pub mod pool;
 pub mod protocol;
 pub mod rpc;
 pub mod runtime_hooks;
@@ -9,6 +10,7 @@ pub use factory::{
     BridgeToolDescriptor, GatewayHttpServer, GuardedSessionMaterialization, ReportedInventory,
     ReportedToolInfo, RoleSessionFactory, RuntimeGatewayHooks,
 };
+pub use pool::{PoolMetrics, WarmSessionKey, WarmSessionPool};
 pub use protocol::{
     RUNTIME_PROTOCOL_VERSION, RpcUiRequest, RpcUiResponse, RuntimeErrorKind, RuntimeEventEnvelope,
     RuntimeEventKind, RuntimeEventNormalizer, RuntimePhase, RuntimeSessionMetadata,

@@ -40,12 +40,13 @@ cargo install --path crates/harness-cli --locked --force
 ohmyfave
 ```
 
-Inside the **OhMyFAVE** TUI (`1`–`4` or `Tab` between **Agent Launcher**, **Live DAG & Tickets**, **Approvals & QA**, and **Doctor & Audit**):
+Inside the **OhMyFAVE** TUI (`1`–`6` or `Tab` between **Agent Launcher**, **Live DAG & Tickets**, **Approvals & QA**, **Doctor & Audit**, **Context & Tools**, and **God Mode & QA**):
 - `j` / `k` or arrow keys pick among the 8 roles (`project-manager`, `back-end`, `front-end`, `testing`, `god-mode`, `reviewer`, `security`, `devops`).
-- `Enter` opens interactive **Pi `0.85.1`** with the **OhMyFAVE** symbol, selected role, tool preview status, and a quick guide to sending messages and choosing a model. The footer carries the OhMyFAVE mark as the chat scrolls. Use `/quit` to return to the launcher.
-- Interactive Pi starts with `--no-builtin-tools --no-extensions --no-skills --no-approve --offline` and uses a per-session localhost gateway with a preview tool backend.
-- `o` materializes and previews the guarded role session offline without spawning a live LLM prompt.
-- `a` records a scoped operator session approval; `q` restores the terminal cleanly.
+- `Enter` opens interactive **Pi `0.85.1`** with the **OhMyFAVE** symbol, selected role, tool preview status, and a quick guide to sending messages and choosing a model. Use `/quit` to return to the launcher.
+- `/` opens the Slash Command Palette, `w` cycles focused workers cleanly without losing focus during concurrent streaming, `x` expands/collapses redacted tool outputs, and `c` cycles cancel targets.
+- Runtime mode & rollback: `--runtime-mode specialized` (default) or `--runtime-mode legacy-rpc` (also via `OHMYFAVE_RUNTIME_MODE`) preserves every RBAC, gateway, `user_bash`, and secret-redaction invariant.
+- Interactive Pi starts with `--no-builtin-tools --no-extensions --no-skills --no-approve --offline` and uses a per-session localhost gateway.
+- See [Runtime Audit](docs/runtime/runtime-audit.md), [Pi Specialization ADR](docs/adr/0004-pi-runtime-specialization.md), [B0/B1 Benchmark Report](docs/runtime/benchmark-report.md), and [Operator Guide](docs/runtime/operator-guide.md).
 
 ## CLI Subcommands & Templates
 

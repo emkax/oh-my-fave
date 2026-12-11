@@ -1,0 +1,99 @@
+{
+  "generated_at_utc": "2026-12-11T16:22:41.695927500+00:00",
+  "live_provider_billing": "unavailable (no live provider API key configured; offline deterministic fixtures used)",
+  "measured": {
+    "compacted_context_b0_est_tokens": 9745,
+    "compacted_context_b1_est_tokens": 1097,
+    "compacted_context_reduction_pct": 88.74,
+    "initial_schema_median_reduction_pct": 90.7,
+    "loadout_cache_cold_us": 1465,
+    "loadout_cache_warm_avg_us": 101,
+    "manifest_cache_cold_us": 27,
+    "manifest_cache_warm_avg_us": 0,
+    "tui_1k_burst_plus_render_p50_ms": 6.63,
+    "tui_1k_burst_plus_render_p95_ms": 8.42,
+    "warm_pool_hit_ns": 6300,
+    "warm_pool_miss_ns": 4200
+  },
+  "pinned_pi_version": "0.85.1",
+  "role_loadout_breakdown": [
+    {
+      "baseline_estimated_tokens": 7018,
+      "baseline_tool_count": 64,
+      "deferred_tool_count": 14,
+      "direct_estimated_tokens": 655,
+      "direct_tool_count": 6,
+      "reduction_percent": 90.66685665431747,
+      "role": "project-manager"
+    },
+    {
+      "baseline_estimated_tokens": 7018,
+      "baseline_tool_count": 64,
+      "deferred_tool_count": 16,
+      "direct_estimated_tokens": 653,
+      "direct_tool_count": 6,
+      "reduction_percent": 90.69535480193788,
+      "role": "back-end"
+    },
+    {
+      "baseline_estimated_tokens": 7018,
+      "baseline_tool_count": 64,
+      "deferred_tool_count": 19,
+      "direct_estimated_tokens": 659,
+      "direct_tool_count": 6,
+      "reduction_percent": 90.60986035907665,
+      "role": "front-end"
+    },
+    {
+      "baseline_estimated_tokens": 7018,
+      "baseline_tool_count": 64,
+      "deferred_tool_count": 14,
+      "direct_estimated_tokens": 652,
+      "direct_tool_count": 6,
+      "reduction_percent": 90.70960387574807,
+      "role": "testing"
+    },
+    {
+      "baseline_estimated_tokens": 7018,
+      "baseline_tool_count": 64,
+      "deferred_tool_count": 9,
+      "direct_estimated_tokens": 654,
+      "direct_tool_count": 6,
+      "reduction_percent": 90.68110572812768,
+      "role": "god-mode"
+    },
+    {
+      "baseline_estimated_tokens": 7018,
+      "baseline_tool_count": 64,
+      "deferred_tool_count": 3,
+      "direct_estimated_tokens": 653,
+      "direct_tool_count": 6,
+      "reduction_percent": 90.69535480193788,
+      "role": "reviewer"
+    },
+    {
+      "baseline_estimated_tokens": 7018,
+      "baseline_tool_count": 64,
+      "deferred_tool_count": 5,
+      "direct_estimated_tokens": 653,
+      "direct_tool_count": 6,
+      "reduction_percent": 90.69535480193788,
+      "role": "security"
+    },
+    {
+      "baseline_estimated_tokens": 7018,
+      "baseline_tool_count": 64,
+      "deferred_tool_count": 4,
+      "direct_estimated_tokens": 653,
+      "direct_tool_count": 6,
+      "reduction_percent": 90.69535480193788,
+      "role": "devops"
+    }
+  ],
+  "targets": {
+    "compacted_context_reduction_min_pct": 20.0,
+    "initial_schema_reduction_min_pct": 30.0,
+    "tui_render_1k_burst_p95_max_ms": 100.0
+  },
+  "token_estimator": "chars_div_4_estimate"
+}

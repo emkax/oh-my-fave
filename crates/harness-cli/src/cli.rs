@@ -27,6 +27,21 @@ use uuid::Uuid;
 
 use crate::tui;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum RuntimeModeArg {
+    Specialized,
+    LegacyRpc,
+}
+
+impl RuntimeModeArg {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Specialized => "specialized",
+            Self::LegacyRpc => "legacy-rpc",
+        }
+    }
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "ohmyfave",
@@ -50,8 +65,24 @@ struct Cli {
     #[arg(long, global = true, default_value = "proj-local")]
     project: String,
 
+    /// Pi runtime bridge integration mode (rollback option preserves full security policy)
+    #[arg(long, global = true, value_enum)]
+    runtime_mode: Option<RuntimeModeArg>,
+
     #[command(subcommand)]
     command: Option<Commands>,
+}
+
+impl Cli {
+    fn effective_runtime_mode(&self) -> RuntimeModeArg {
+        if let Some(m) = self.runtime_mode {
+            return m;
+        }
+        match std::env::var("OHMYFAVE_RUNTIME_MODE").ok().as_deref() {
+            Some("legacy-rpc" | "legacy_rpc") => RuntimeModeArg::LegacyRpc,
+            _ => RuntimeModeArg::Specialized,
+        }
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -420,7 +451,13 @@ fn run_cli(cli: &Cli) -> Result<()> {
     match &cli.command {
         None => {
             if !cli.json && io::stdin().is_terminal() && io::stdout().is_terminal() {
-                tui::run_tui(&cli.project, Path::new("."), &cli.state_dir, None)
+                tui::run_tui_with_mode(
+                    &cli.project,
+                    Path::new("."),
+                    &cli.state_dir,
+                    None,
+                    cli.effective_runtime_mode().as_str(),
+                )
             } else {
                 use clap::CommandFactory;
                 let mut cmd = Cli::command();
@@ -435,26 +472,36 @@ fn run_cli(cli: &Cli) -> Result<()> {
             dir,
         }) => {
             let parsed_role = role.as_deref().map(str::parse::<Role>).transpose()?;
+            let mode_str = cli.effective_runtime_mode().as_str();
             if *smoke_render {
-                tui::run_smoke_render(&cli.project, dir, &cli.state_dir, parsed_role)
+                tui::run_smoke_render_with_mode(
+                    &cli.project,
+                    dir,
+                    &cli.state_dir,
+                    parsed_role,
+                    mode_str,
+                )
             } else {
-                tui::run_tui(&cli.project, dir, &cli.state_dir, parsed_role)
+                tui::run_tui_with_mode(&cli.project, dir, &cli.state_dir, parsed_role, mode_str)
             }
         }
         Some(Commands::Version) => {
+            let mode_str = cli.effective_runtime_mode().as_str();
             let val = json!({
                 "name": "OhMyFAVE",
                 "harness": env!("CARGO_PKG_VERSION"),
                 "pinned_pi_version": PINNED_PI_VERSION,
+                "runtime_mode": mode_str,
                 "schema_version": 1,
             });
             emit_output(
                 cli.json,
                 &val,
                 &format!(
-                    "OhMyFAVE {} (pinned Pi {})",
+                    "OhMyFAVE {} (pinned Pi {}, mode={})",
                     env!("CARGO_PKG_VERSION"),
-                    PINNED_PI_VERSION
+                    PINNED_PI_VERSION,
+                    mode_str
                 ),
             );
             Ok(())
@@ -498,9 +545,11 @@ fn run_cli(cli: &Cli) -> Result<()> {
             let llm_creds_present = std::env::var_os("ANTHROPIC_API_KEY").is_some()
                 || std::env::var_os("OPENAI_API_KEY").is_some();
 
+            let mode_str = cli.effective_runtime_mode().as_str();
             let val = json!({
                 "git": { "ok": git_ok, "detail": git_detail },
                 "pi": { "pinned": PINNED_PI_VERSION, "matches_pinned": pi_ok, "detail": pi_detail },
+                "runtime_mode": mode_str,
                 "isolation": { "kind": format!("{:?}", isolation.kind), "verified": isolation.verified, "detail": isolation.detail },
                 "store_ok": store_ok,
                 "roles_loaded": profiles.len(),
@@ -513,7 +562,7 @@ fn run_cli(cli: &Cli) -> Result<()> {
                 "live_network_mode": if github_token_present && llm_creds_present { "available" } else { "offline-mock-only" },
             });
             let human = format!(
-                "Doctor Report:\n- Git: {git_detail} (ok={git_ok})\n- Pi (pinned {PINNED_PI_VERSION}): {pi_detail} (ok={pi_ok})\n- Isolation: {:?} (verified={})\n- SQLite Store: ok={store_ok}\n- Roles: {}, MCP servers: {}, Skills: {skills_count}\n- Credentials present (values hidden): github_token={github_token_present}, llm_api_key={llm_creds_present}",
+                "Doctor Report:\n- Git: {git_detail} (ok={git_ok})\n- Pi (pinned {PINNED_PI_VERSION}): {pi_detail} (ok={pi_ok}) | mode={mode_str}\n- Isolation: {:?} (verified={})\n- SQLite Store: ok={store_ok}\n- Roles: {}, MCP servers: {}, Skills: {skills_count}\n- Credentials present (values hidden): github_token={github_token_present}, llm_api_key={llm_creds_present}",
                 isolation.kind,
                 isolation.verified,
                 profiles.len(),

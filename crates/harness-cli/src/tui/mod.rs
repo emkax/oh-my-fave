@@ -358,7 +358,18 @@ pub fn run_smoke_render(
     state_dir: &Path,
     role: Option<Role>,
 ) -> Result<()> {
+    run_smoke_render_with_mode(project_id, workspace_dir, state_dir, role, "specialized")
+}
+
+pub fn run_smoke_render_with_mode(
+    project_id: &str,
+    workspace_dir: &Path,
+    state_dir: &Path,
+    role: Option<Role>,
+    runtime_mode: &str,
+) -> Result<()> {
     let mut state = TuiState::load(project_id, workspace_dir, state_dir, role)?;
+    state.read_model.runtime_mode = runtime_mode.to_string();
     for tab in TuiTab::ALL {
         state.active_tab = tab;
         let lines = render_snapshot_lines(&state, 100, 24)?;
@@ -378,6 +389,22 @@ pub fn run_tui(
     state_dir: &Path,
     initial_role: Option<Role>,
 ) -> Result<()> {
+    run_tui_with_mode(
+        project_id,
+        workspace_dir,
+        state_dir,
+        initial_role,
+        "specialized",
+    )
+}
+
+pub fn run_tui_with_mode(
+    project_id: &str,
+    workspace_dir: &Path,
+    state_dir: &Path,
+    initial_role: Option<Role>,
+    runtime_mode: &str,
+) -> Result<()> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return Err(HarnessError::Validation(
             "OhMyFAVE interactive TUI requires a TTY; pass `--smoke-render` or a subcommand (`doctor`, `plan`, `run`)"
@@ -386,6 +413,7 @@ pub fn run_tui(
     }
 
     let mut state = TuiState::load(project_id, workspace_dir, state_dir, initial_role)?;
+    state.read_model.runtime_mode = runtime_mode.to_string();
     enable_raw_mode().map_err(|e| HarnessError::Io(e.to_string()))?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen).map_err(|e| HarnessError::Io(e.to_string()))?;

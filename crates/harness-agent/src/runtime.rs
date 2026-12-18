@@ -55,6 +55,12 @@ pub struct RuntimeOptions {
     pub provider_override: Option<Arc<dyn Provider>>,
     /// Skip AGENTS.md / CLAUDE.md discovery.
     pub no_context_files: bool,
+    /// Store and look up sessions here instead of `<agent_dir>/sessions/<cwd>`.
+    pub session_dir: Option<PathBuf>,
+    /// Ignore project-local `.ohmyfave/` settings, skills and prompts (Pi's `--no-approve`).
+    pub no_project_config: bool,
+    /// Skip skills and prompt templates entirely.
+    pub no_resources: bool,
 }
 
 /// One slash command (built-in, prompt template or skill).
@@ -141,10 +147,7 @@ pub struct Runtime {
     pub usage: Usage,
     pub auto_compaction: bool,
     pub is_running: bool,
-}
-
-fn session_dir(agent_dir: &Path, cwd: &Path) -> PathBuf {
-    sessions_dir(agent_dir, cwd)
+    sessions_root: PathBuf,
 }
 
 impl Runtime {
@@ -156,7 +159,11 @@ impl Runtime {
             .agent_dir
             .clone()
             .unwrap_or_else(crate::settings::agent_dir);
-        let settings = Settings::load(&agent_dir, &cwd)?;
+        let settings = if opts.no_project_config {
+            Settings::load(&agent_dir, Path::new("/nonexistent-ohmyfave-project"))?
+        } else {
+            Settings::load(&agent_dir, &cwd)?
+        };
         let registry = ModelRegistry::load(&agent_dir)?;
         let spec = opts.model.clone().or_else(|| {
             match (&settings.default_provider, &settings.default_model) {
@@ -203,7 +210,10 @@ impl Runtime {
             gate.add_rule(Rule::parse(r)?);
         }
 
-        let dir = session_dir(&agent_dir, &cwd);
+        let dir = opts
+            .session_dir
+            .clone()
+            .unwrap_or_else(|| sessions_dir(&agent_dir, &cwd));
         let session = if opts.no_session {
             Session::in_memory(&cwd)
         } else if let Some(p) = &opts.session_path {
@@ -221,8 +231,21 @@ impl Runtime {
         } else {
             load_context_files(&agent_dir, &cwd)
         };
-        let skills = load_skills(&resource_dirs(&agent_dir, &cwd, "skills"));
-        let templates = load_templates(&resource_dirs(&agent_dir, &cwd, "prompts"));
+        let dirs = |kind: &str| {
+            let mut d = resource_dirs(&agent_dir, &cwd, kind);
+            if opts.no_project_config {
+                d.truncate(1);
+            }
+            d
+        };
+        let (skills, templates) = if opts.no_resources {
+            (Vec::new(), Vec::new())
+        } else {
+            (
+                load_skills(&dirs("skills")),
+                load_templates(&dirs("prompts")),
+            )
+        };
         let mut rt = Self {
             settings,
             registry,
@@ -246,6 +269,7 @@ impl Runtime {
             usage: Usage::default(),
             auto_compaction: true,
             is_running: false,
+            sessions_root: dir,
         };
         rt.auto_compaction = rt.settings.compaction.enabled;
         rt.rebuild_prompt();
@@ -559,7 +583,7 @@ impl Runtime {
         let s = if self.session_path().is_none() {
             Session::in_memory(&self.cwd)
         } else {
-            Session::create(&session_dir(&self.agent_dir, &self.cwd), &self.cwd)?
+            Session::create(&self.sessions_root.clone(), &self.cwd)?
         };
         self.session = Arc::new(Mutex::new(s));
         self.usage = Usage::default();
@@ -577,12 +601,12 @@ impl Runtime {
     }
 
     pub fn sessions(&self) -> Vec<crate::session::SessionInfo> {
-        list_sessions(&session_dir(&self.agent_dir, &self.cwd))
+        list_sessions(&self.sessions_root.clone())
     }
 
     /// Forks into a new session file, optionally stopping before entry `before`.
     pub fn fork(&mut self, before: Option<&str>) -> Result<PathBuf> {
-        let dir = session_dir(&self.agent_dir, &self.cwd);
+        let dir = self.sessions_root.clone();
         let forked = self
             .session
             .lock()

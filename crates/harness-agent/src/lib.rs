@@ -18,11 +18,13 @@ pub mod permission;
 pub mod provider;
 pub mod redact;
 pub mod resources;
+pub mod rpc;
 pub mod runtime;
 pub mod session;
 pub mod settings;
 pub mod shell_risk;
 pub mod tools;
+pub mod tui;
 pub mod types;
 pub mod walk;
 

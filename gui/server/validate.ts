@@ -29,6 +29,9 @@ export type RuntimeMode = (typeof RUNTIME_MODES)[number];
 export const WORKFLOWS_MODES = ['enabled', 'disabled'] as const;
 export type WorkflowsMode = (typeof WORKFLOWS_MODES)[number];
 
+export const AGENT_BACKENDS = ['pi', 'native'] as const;
+export type AgentBackend = (typeof AGENT_BACKENDS)[number];
+
 // harness-core slug: ASCII alphanumeric, '-' or '_'. The GUI additionally
 // forbids a leading '-' so a positional value can never parse as a flag.
 const SLUG = /^[A-Za-z0-9_][A-Za-z0-9_-]*$/;

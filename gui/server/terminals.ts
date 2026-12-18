@@ -15,7 +15,10 @@ import type { App } from './app.ts';
 import { globalArgs } from './cli.ts';
 import { role as parseRole, ValidationError, type Role } from './validate.ts';
 
-const require = createRequire(import.meta.url);
+function loadNodePty(): typeof import('node-pty') {
+  const req = typeof require === 'function' ? require : createRequire(import.meta.url);
+  return req('node-pty') as typeof import('node-pty');
+}
 
 export type TerminalKind = 'shell' | 'tui' | 'agent';
 
@@ -59,7 +62,7 @@ export type PtyFactory = (spec: TerminalSpawn) => PtyLike;
 export const MAX_TERMINALS = 16;
 export const MAX_INPUT_CHARS = 64 * 1024;
 const REPLAY_BYTES = 256 * 1024;
-const AUTO_LAUNCH_MARKERS = ['Entertolaunchguarded', 'SelectAgentRole'];
+const AUTO_LAUNCH_MARKERS = ['Entertolaunchguarded', 'Enterlaunch', 'SelectAgentRole'];
 const AUTO_LAUNCH_SCAN_LIMIT = 256 * 1024;
 const ID = /^term-[0-9a-f]{12}$/;
 
@@ -79,7 +82,13 @@ export function terminalEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.Proce
 }
 
 export function defaultShell(env: NodeJS.ProcessEnv = process.env): { file: string; args: string[] } {
-  if (process.platform === 'win32') return { file: env.COMSPEC || 'powershell.exe', args: [] };
+  if (process.platform === 'win32') {
+    const comspec =
+      env.COMSPEC ||
+      env.ComSpec ||
+      Object.entries(env).find(([k]) => k.toLowerCase() === 'comspec')?.[1];
+    return { file: comspec || 'cmd.exe', args: [] };
+  }
   const candidates = [env.SHELL, '/bin/bash', '/bin/zsh', '/bin/sh'].filter((s): s is string => !!s);
   const file = candidates.find((s) => existsSync(s)) ?? '/bin/sh';
   return { file, args: ['-l'] };
@@ -107,7 +116,7 @@ export function terminalId(value: unknown): string {
 }
 
 export const nodePtyFactory: PtyFactory = (spec) => {
-  const pty = require('node-pty') as typeof import('node-pty');
+  const pty = loadNodePty();
   const p: IPty = pty.spawn(spec.file, spec.args, {
     name: 'xterm-256color',
     cols: spec.cols,
@@ -115,12 +124,38 @@ export const nodePtyFactory: PtyFactory = (spec) => {
     cwd: spec.cwd,
     env: spec.env as Record<string, string>,
   });
+  const cleanupWinConPty = (): void => {
+    if (process.platform !== 'win32') return;
+    const win = p as IPty & {
+      _socket?: { destroy?: () => void };
+      _agent?: {
+        _conoutSocketWorker?: { dispose?: () => void };
+        _inSocket?: { destroy?: () => void };
+        _outSocket?: { destroy?: () => void };
+      };
+    };
+    try {
+      win._agent?._conoutSocketWorker?.dispose?.();
+      win._agent?._inSocket?.destroy?.();
+      win._agent?._outSocket?.destroy?.();
+      win._socket?.destroy?.();
+    } catch {
+      // Best effort cleanup for node-pty Windows ConPTY worker handles after exit.
+    }
+  };
   return {
     onData: (cb) => void p.onData(cb),
-    onExit: (cb) => void p.onExit(cb),
+    onExit: (cb) =>
+      void p.onExit((e) => {
+        cb(e);
+        setTimeout(cleanupWinConPty, 50);
+      }),
     write: (d) => p.write(d),
     resize: (c, r) => p.resize(c, r),
-    kill: (s) => p.kill(s),
+    kill: (s) => {
+      p.kill(s);
+      cleanupWinConPty();
+    },
     pause: () => p.pause(),
     resume: () => p.resume(),
   };
@@ -163,7 +198,20 @@ export class TerminalManager {
     const env = terminalEnv();
     if (kind === 'shell') {
       const sh = defaultShell(env);
-      return { spec: { file: sh.file, args: sh.args, cwd, env, cols, rows }, title: sh.file.split('/').pop() ?? 'shell', command: sh.file };
+      return { spec: { file: sh.file, args: sh.args, cwd, env, cols, rows }, title: sh.file.split(/[\\/]/).pop() ?? 'shell', command: sh.file };
+    }
+    if (kind === 'agent' && role && this.app.settings.agentBackend === 'native' && this.app.agentBin) {
+      const ctx = this.app.cliContext();
+      if (this.app.bin && !(ctx.binPrefixArgs?.length)) {
+        env.OHMYFAVE_BIN = this.app.bin;
+      }
+      env.HARNESS_INTERACTIVE_ROLE = role;
+      const args = ['--role', role, '--cwd', cwd];
+      return {
+        spec: { file: this.app.agentBin, args, cwd, env, cols, rows },
+        title: `Agent (native): ${role}`,
+        command: `ohmyfave-agent --role ${role} --cwd .`,
+      };
     }
     if (!this.app.bin) throw new ValidationError('ohmyfave binary not found; set --ohmyfave-bin or OHMYFAVE_BIN');
     const ctx = this.app.cliContext();
@@ -188,13 +236,14 @@ export class TerminalManager {
     const { spec, title, command } = this.spawnSpec(kind, role, cols, rows);
     const pty = this.factory(spec);
     const id = `term-${randomBytes(6).toString('hex')}`;
+    const usesNativeAgent = kind === 'agent' && this.app.settings.agentBackend === 'native' && Boolean(this.app.agentBin);
     const term: Term = {
       info: { id, kind, role, title, command, cwd: spec.cwd, cols, rows, createdAt: new Date().toISOString(), exited: false, exitCode: null },
       pty,
       replay: [],
       replayBytes: 0,
       listeners: new Set(),
-      autoLaunchPending: kind === 'agent',
+      autoLaunchPending: kind === 'agent' && !usesNativeAgent,
       scanned: '',
     };
     this.terms.set(id, term);

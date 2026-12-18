@@ -21,10 +21,19 @@ writeFileSync(join(ws.path, 'README.md'), '# Demo\nanswer here\n');
 mkdirSync(join(ws.path, '.harness-state'));
 writeFileSync(join(ws.path, '.harness-state', 'harness.db'), 'db');
 mkdirSync(join(ws.path, '.git'));
-symlinkSync(join(outside.path, 'secret.txt'), join(ws.path, 'escape-file'));
-symlinkSync(outside.path, join(ws.path, 'escape-dir'));
-symlinkSync(join(ws.path, '.harness-state'), join(ws.path, 'state-link'));
-symlinkSync(join(ws.path, 'src', 'main.ts'), join(ws.path, 'inside-link.ts'));
+const dirLinkType = process.platform === 'win32' ? 'junction' : 'dir';
+symlinkSync(outside.path, join(ws.path, 'escape-dir'), dirLinkType);
+symlinkSync(join(ws.path, '.harness-state'), join(ws.path, 'state-link'), dirLinkType);
+let hasFileSymlinks = false;
+try {
+  symlinkSync(join(outside.path, 'secret.txt'), join(ws.path, 'escape-file'), 'file');
+  symlinkSync(join(ws.path, 'src', 'main.ts'), join(ws.path, 'inside-link.ts'), 'file');
+  hasFileSymlinks = true;
+} catch (err) {
+  if (process.platform !== 'win32' || (err as NodeJS.ErrnoException)?.code !== 'EPERM') {
+    throw err;
+  }
+}
 writeFileSync(join(ws.path, 'image.bin'), Buffer.from([0x89, 0x50, 0x00, 0x01]));
 
 const w = new Workspace(() => ws.path);
@@ -45,17 +54,21 @@ test('cleanRelPath normalizes and rejects absolute or escaping paths', () => {
 test('list hides .git, hides escaping symlinks and marks protected folders', () => {
   const names = w.list('').entries.map((e) => e.name);
   assert.ok(!names.includes('.git'));
-  assert.ok(!names.includes('escape-file'));
   assert.ok(!names.includes('escape-dir'));
-  assert.ok(names.includes('inside-link.ts'));
+  if (hasFileSymlinks) {
+    assert.ok(!names.includes('escape-file'));
+    assert.ok(names.includes('inside-link.ts'));
+  }
   assert.equal(w.list('').entries.find((e) => e.name === '.harness-state')?.protected, true);
   assert.equal(w.list('').entries[0]?.type, 'dir', 'folders sort first');
 });
 
 test('reads refuse symlinks that resolve outside the workspace', () => {
-  assert.throws(() => w.read('escape-file'), (e: unknown) => e instanceof ApiError && e.status === 403);
   assert.throws(() => w.read('escape-dir/secret.txt'), (e: unknown) => e instanceof ApiError && e.status === 403);
-  assert.equal(w.read('inside-link.ts').content?.startsWith('export const answer'), true);
+  if (hasFileSymlinks) {
+    assert.throws(() => w.read('escape-file'), (e: unknown) => e instanceof ApiError && e.status === 403);
+    assert.equal(w.read('inside-link.ts').content?.startsWith('export const answer'), true);
+  }
   assert.throws(() => w.read('missing.txt'), (e: unknown) => e instanceof ApiError && e.status === 404);
 });
 
@@ -71,7 +84,9 @@ test('protected data is readable but read-only', () => {
 });
 
 test('writes cannot follow symlinks out of the workspace', () => {
-  assert.throws(() => w.write('escape-file', 'pwned'), (e: unknown) => e instanceof ApiError && e.status === 403);
+  if (hasFileSymlinks) {
+    assert.throws(() => w.write('escape-file', 'pwned'), (e: unknown) => e instanceof ApiError && e.status === 403);
+  }
   assert.throws(() => w.write('escape-dir/new.txt', 'pwned'), (e: unknown) => e instanceof ApiError && e.status === 403);
   assert.equal(readFileSync(join(outside.path, 'secret.txt'), 'utf8'), 'outside secret');
   assert.equal(existsSync(join(outside.path, 'new.txt')), false);
@@ -106,8 +121,10 @@ test('create, rename and delete with confirmation', () => {
   w.remove('notes', true);
   assert.equal(existsSync(join(ws.path, 'notes')), false);
   // Deleting a link removes only the link.
-  w.remove('inside-link.ts', true);
-  assert.ok(existsSync(join(ws.path, 'src', 'main.ts')));
+  if (hasFileSymlinks) {
+    w.remove('inside-link.ts', true);
+    assert.ok(existsSync(join(ws.path, 'src', 'main.ts')));
+  }
 });
 
 test('file index skips protected and generated folders', async () => {

@@ -316,14 +316,19 @@ test('real shell runs commands in the workspace', async () => {
     await c.next((m) => m.t === 'ready');
     c.send({ t: 'term.create', kind: 'shell' });
     const created = await c.next((m) => m.t === 'term.created');
-    c.send({ t: 'term.input', id: created.term.id, data: 'printf "cwd=%s\\n" "$PWD"; exit\r' });
+    const cmd =
+      process.platform === 'win32'
+        ? 'echo cwd=%CD%& exit\r'
+        : 'printf "cwd=%s\\n" "$PWD"; exit\r';
+    c.send({ t: 'term.input', id: created.term.id, data: cmd });
     let out = '';
     for (;;) {
       const m = await c.next((x) => x.t === 'term.data' || (x.t === 'event' && x.event.type === 'term.exit'), 8000);
       if (m.t === 'event') break;
       out += m.data;
     }
-    assert.match(out, new RegExp(`cwd=${realWs.path}`));
+    const escapedPath = realWs.path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    assert.match(out, new RegExp(`cwd=${escapedPath}`, process.platform === 'win32' ? 'i' : ''));
     c.sock.close();
   } finally {
     await real.close();

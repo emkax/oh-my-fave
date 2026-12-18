@@ -80,13 +80,21 @@ export interface Status {
   bin: string | null;
   binFound: boolean;
   binError: string | null;
-  version: { harness?: string; name?: string; pinned_pi_version?: string; runtime_mode?: string } | null;
+  agentBin?: string | null;
+  nativeAgentFound?: boolean;
+  version: { harness?: string; name?: string; pinned_pi_version?: string; runtime_mode?: string; agent_backend?: string } | null;
   workspace: string;
   stateDir: string;
   initialized: boolean;
   toCreate: boolean;
   skillsDir: boolean;
-  settings: { project: string; runtimeMode?: string; workflowsMode?: string; recentWorkspaces: string[] };
+  settings: {
+    project: string;
+    runtimeMode?: string;
+    workflowsMode?: string;
+    agentBackend?: 'pi' | 'native';
+    recentWorkspaces: string[];
+  };
   roles: string[];
 }
 export const status = signal<Status | null>(null);

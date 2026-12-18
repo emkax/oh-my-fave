@@ -3,7 +3,7 @@
 
 import { realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
-import { CliRunner, resolveOhmyfaveBin, type CliContext, type CliInvocation } from './cli.ts';
+import { CliRunner, resolveNativeAgentBin, resolveOhmyfaveBin, type CliContext, type CliInvocation } from './cli.ts';
 import { loadSettings, pushRecent, saveSettings, type Settings } from './settings.ts';
 import { ValidationError } from './validate.ts';
 
@@ -38,6 +38,8 @@ export interface AppConfig {
   workspace: string;
   /** Explicit ohmyfave path. Launch configuration only, never settable over HTTP. */
   bin?: string | undefined;
+  /** Explicit ohmyfave-agent path. Launch configuration only, never settable over HTTP. */
+  agentBin?: string | undefined;
   binPrefixArgs?: string[];
   /** Fixed state dir. Default: <workspace>/.harness-state, which matches the CLI default. */
   stateDir?: string | undefined;
@@ -68,6 +70,7 @@ export class App {
   readonly events = new EventBus();
   readonly cli: CliRunner;
   readonly bin: string | undefined;
+  readonly agentBin: string | undefined;
   private readonly config: AppConfig;
   private readonly binPrefixArgs: string[];
   private ws: string;
@@ -78,6 +81,7 @@ export class App {
     this.binPrefixArgs = config.binPrefixArgs ?? [];
     this.bin = config.binPrefixArgs ? config.bin : resolveOhmyfaveBin(config.bin);
     this.ws = canonicalDirectory(config.workspace);
+    this.agentBin = resolveNativeAgentBin(config.agentBin, process.env.PATH ?? '', this.bin, this.ws);
     this.settingsValue = loadSettings(config.configDir);
     if (config.project) this.settingsValue.project = config.project;
     this.settingsValue.recentWorkspaces = pushRecent(this.settingsValue.recentWorkspaces, this.ws);
@@ -111,6 +115,7 @@ export class App {
       project: this.settingsValue.project,
       runtimeMode: this.settingsValue.runtimeMode,
       workflowsMode: this.settingsValue.workflowsMode,
+      agentBackend: this.settingsValue.agentBackend,
     };
   }
 

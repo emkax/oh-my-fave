@@ -6,8 +6,8 @@
 import { spawn } from 'node:child_process';
 import { accessSync, constants, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, isAbsolute, join, relative, sep } from 'node:path';
-import type { RuntimeMode, WorkflowsMode } from './validate.ts';
+import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import type { AgentBackend, RuntimeMode, WorkflowsMode } from './validate.ts';
 
 export interface CliContext {
   /** Absolute path of the ohmyfave executable (or a test stand-in). */
@@ -21,6 +21,7 @@ export interface CliContext {
   project: string;
   runtimeMode?: RuntimeMode | undefined;
   workflowsMode?: WorkflowsMode | undefined;
+  agentBackend?: AgentBackend | undefined;
 }
 
 export interface CliInvocation {
@@ -96,6 +97,7 @@ export function globalArgs(ctx: CliContext, json: boolean): string[] {
   out.push(`--state-dir=${ctx.stateDir}`, `--project=${ctx.project}`);
   if (ctx.runtimeMode) out.push(`--runtime-mode=${ctx.runtimeMode}`);
   if (ctx.workflowsMode) out.push(`--workflows-mode=${ctx.workflowsMode}`);
+  if (ctx.agentBackend) out.push(`--agent-backend=${ctx.agentBackend}`);
   return out;
 }
 
@@ -109,6 +111,7 @@ export function displayCommand(ctx: CliContext, args: string[], json: boolean): 
   if (ctx.project !== 'proj-local') parts.push(`--project=${ctx.project}`);
   if (ctx.runtimeMode) parts.push(`--runtime-mode=${ctx.runtimeMode}`);
   if (ctx.workflowsMode) parts.push(`--workflows-mode=${ctx.workflowsMode}`);
+  if (ctx.agentBackend) parts.push(`--agent-backend=${ctx.agentBackend}`);
   for (const a of args) parts.push(displayArg(a, ctx.workspace));
   return parts.map(shellQuote).join(' ');
 }
@@ -141,6 +144,39 @@ export function resolveOhmyfaveBin(explicit?: string, envPath = process.env.PATH
     for (const name of names) {
       const candidate = join(dir, name);
       if (isExecutable(candidate)) return realpathSync(candidate);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Finds the native Rust `ohmyfave-agent` binary: explicit override, sibling of
+ * `ohmyfave`, local Cargo target directories, PATH, or user cargo/local bins.
+ */
+export function resolveNativeAgentBin(
+  explicit?: string,
+  envPath = process.env.PATH ?? '',
+  ohmyfaveBin?: string,
+  workspace?: string,
+): string | undefined {
+  const candidate = explicit || process.env.OHMYFAVE_AGENT_BIN;
+  if (candidate) {
+    return isExecutable(candidate) ? realpathSync(candidate) : undefined;
+  }
+  const names = process.platform === 'win32' ? ['ohmyfave-agent.exe', 'ohmyfave-agent'] : ['ohmyfave-agent'];
+  const dirs = [
+    ...(ohmyfaveBin ? [dirname(ohmyfaveBin)] : []),
+    ...(workspace ? [join(workspace, 'target', 'debug'), join(workspace, 'target', 'release')] : []),
+    join(process.cwd(), '..', 'target', 'debug'),
+    join(process.cwd(), '..', 'target', 'release'),
+    ...envPath.split(delimiter).filter(Boolean),
+    join(homedir(), '.local', 'bin'),
+    join(homedir(), '.cargo', 'bin'),
+  ];
+  for (const dir of dirs) {
+    for (const name of names) {
+      const p = join(dir, name);
+      if (isExecutable(p)) return realpathSync(p);
     }
   }
   return undefined;

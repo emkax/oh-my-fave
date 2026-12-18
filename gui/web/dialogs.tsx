@@ -2,7 +2,8 @@
 
 import type { JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { confirmRequest, dismiss, promptRequest, toasts } from './state.ts';
+import { api } from './api.ts';
+import { bumpState, confirmRequest, dismiss, notify, promptRequest, refreshStatus, settingsOpen, status, toasts } from './state.ts';
 import { CliLine, copyText, Icon } from './ui.tsx';
 
 function useEscape(onEscape: () => void): void {
@@ -180,11 +181,146 @@ function Toasts(): JSX.Element {
   );
 }
 
+function SettingsDialog(): JSX.Element | null {
+  const open = settingsOpen.value;
+  const st = status.value;
+  const [workspace, setWorkspace] = useState('');
+  const [project, setProject] = useState('proj-local');
+  const [runtimeMode, setRuntimeMode] = useState('');
+  const [workflowsMode, setWorkflowsMode] = useState('');
+  const [agentBackend, setAgentBackend] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setWorkspace(st?.workspace ?? '');
+    setProject(st?.settings.project ?? 'proj-local');
+    setRuntimeMode(st?.settings.runtimeMode ?? '');
+    setWorkflowsMode(st?.settings.workflowsMode ?? '');
+    setAgentBackend(st?.settings.agentBackend ?? '');
+    setError(null);
+  }, [open, st]);
+
+  const close = (): void => {
+    settingsOpen.value = false;
+  };
+  useEscape(() => open && close());
+  if (!open) return null;
+
+  const canBrowse = typeof window !== 'undefined' && typeof window.ohmyfaveDesktop?.pickFolder === 'function';
+
+  const pickFolder = async (): Promise<void> => {
+    const picked = await window.ohmyfaveDesktop?.pickFolder();
+    if (picked) setWorkspace(picked);
+  };
+
+  const save = async (e: Event): Promise<void> => {
+    e.preventDefault();
+    setSaving(true);
+    setError(null);
+    try {
+      if (workspace.trim() && workspace.trim() !== st?.workspace) {
+        const wsRes = await api.post('/api/workspace/open', { path: workspace.trim() });
+        if (!wsRes.ok) {
+          setError(wsRes.error ?? 'Failed to open workspace');
+          return;
+        }
+      }
+      const settingsRes = await api.post('/api/settings', {
+        project: project.trim() || 'proj-local',
+        runtimeMode: runtimeMode || null,
+        workflowsMode: workflowsMode || null,
+        agentBackend: agentBackend || null,
+      });
+      if (!settingsRes.ok) {
+        setError(settingsRes.error ?? 'Failed to save settings');
+        return;
+      }
+      await refreshStatus();
+      bumpState();
+      notify('success', 'Settings updated');
+      close();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div class="modal-backdrop" onClick={close}>
+      <div role="dialog" aria-modal="true" aria-labelledby="settings-title" class="modal-frame" onClick={(e) => e.stopPropagation()}>
+        <form class="modal" onSubmit={(e) => void save(e)}>
+          <div class="modal-title" id="settings-title">
+            <Icon name="settings-gear" />
+            Workspace & Runtime Settings
+          </div>
+          <div class="modal-body">
+            <label class="field">
+              <span>Workspace Folder</span>
+              <div class="row gap">
+                <input class="grow" value={workspace} onInput={(e) => setWorkspace(e.currentTarget.value)} />
+                {canBrowse ? (
+                  <button type="button" class="btn" onClick={() => void pickFolder()}>
+                    Browse…
+                  </button>
+                ) : null}
+              </div>
+              {st?.settings.recentWorkspaces.length ? (
+                <small class="muted">Recent: {st.settings.recentWorkspaces.slice(0, 3).join(', ')}</small>
+              ) : null}
+            </label>
+            <label class="field">
+              <span>Project ID</span>
+              <input value={project} onInput={(e) => setProject(e.currentTarget.value)} />
+            </label>
+            <label class="field">
+              <span>Interactive Agent Backend</span>
+              <select value={agentBackend} onChange={(e) => setAgentBackend(e.currentTarget.value)}>
+                <option value="">Default (Guarded Pi CLI)</option>
+                <option value="pi">Pi CLI (0.85.1 guarded isolation)</option>
+                <option value="native">
+                  Native Rust Agent ({st?.nativeAgentFound ? 'ohmyfave-agent detected' : 'ohmyfave-agent not found'})
+                </option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Pi Runtime Mode</span>
+              <select value={runtimeMode} onChange={(e) => setRuntimeMode(e.currentTarget.value)}>
+                <option value="">Default (specialized)</option>
+                <option value="specialized">specialized</option>
+                <option value="legacy-rpc">legacy-rpc</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Bundled Workflows</span>
+              <select value={workflowsMode} onChange={(e) => setWorkflowsMode(e.currentTarget.value)}>
+                <option value="">Default (enabled)</option>
+                <option value="enabled">enabled</option>
+                <option value="disabled">disabled</option>
+              </select>
+            </label>
+            {error ? <div class="hint warn">{error}</div> : null}
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn" onClick={close}>
+              Cancel
+            </button>
+            <button type="submit" class="btn primary" disabled={saving}>
+              {saving ? 'Saving…' : 'Save'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 export function Overlays(): JSX.Element {
   return (
     <>
       <ConfirmDialog />
       <PromptDialog />
+      <SettingsDialog />
       <Toasts />
     </>
   );

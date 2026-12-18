@@ -535,6 +535,8 @@ interface Doctor {
   git: { ok: boolean; detail: string };
   isolation: { kind: string; verified: boolean; detail: string };
   pi: { detail: string; matches_pinned: boolean; pinned: string };
+  native_agent?: { ok: boolean; detail: string };
+  agent_backend?: string;
   live_network_mode: string;
   mcp_servers: number;
   roles_loaded: number;
@@ -581,7 +583,8 @@ export function HealthView(): JSX.Element {
             <strong>Doctor</strong>
             <Check ok={!!st?.binFound} label="ohmyfave" detail={st?.bin ? `${st.bin} (${st.version?.harness ?? '?'})` : 'not found'} />
             <Check ok={doc.git.ok} label="Git" detail={doc.git.detail} />
-            <Check ok={doc.pi.matches_pinned} warn label={`Pi ${doc.pi.pinned}`} detail={doc.pi.matches_pinned ? doc.pi.detail : `${doc.pi.detail}. Install with ./scripts/setup-pi.sh to launch interactive agents.`} />
+            <Check ok={doc.pi.matches_pinned} warn label={`Pi ${doc.pi.pinned}`} detail={doc.pi.matches_pinned ? doc.pi.detail : `${doc.pi.detail}. Install with ${st?.platform === 'win32' ? '.\\scripts\\setup-pi.ps1' : './scripts/setup-pi.sh'} to launch Pi interactive agents.`} />
+            <Check ok={Boolean(doc.native_agent?.ok ?? st?.nativeAgentFound)} warn label="Native Agent (ohmyfave-agent)" detail={doc.native_agent?.detail ?? (st?.agentBin ? `${st.agentBin}` : 'not found (optional alternative to Pi)')} />
             <Check ok={doc.isolation.verified} warn label="Isolation" detail={`${doc.isolation.kind}: ${doc.isolation.detail}`} />
             <Check ok={doc.store_ok && !!st?.initialized} warn={doc.store_ok} label="Store" detail={st?.initialized ? `SQLite schema v${store?.schemaVersion ?? '?'} in ${st.stateDir}` : 'workspace not initialized (checked against a temporary store)'} />
             <Check ok={doc.credentials_present.llm_api_key} warn label="LLM provider key" detail={doc.credentials_present.llm_api_key ? 'present' : 'not set: model prompting and live planning are unavailable; offline modes still work'} />

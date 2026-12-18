@@ -82,7 +82,9 @@ fn snapshot(name: &str, screen: &str) {
         std::fs::write(&path, screen).unwrap();
         return;
     }
-    let expected = std::fs::read_to_string(&path).unwrap();
+    let expected = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("\r\n", "\n");
     assert!(
         expected == screen,
         "snapshot {name} changed; rerun with OHMYFAVE_UPDATE_SNAPSHOTS=1 to accept.\n--- expected\n{expected}\n--- actual\n{screen}"

@@ -77,9 +77,23 @@ pub async fn run_command(
 ) -> std::io::Result<BashResult> {
     let started = Instant::now();
     let mut cmd = Command::new(&ctx.shell);
-    cmd.arg("-c")
-        .arg(command)
-        .current_dir(&ctx.cwd)
+    let shell_name = std::path::Path::new(&ctx.shell)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    match shell_name.as_str() {
+        "cmd.exe" | "cmd" => {
+            cmd.args(["/C", command]);
+        }
+        "powershell.exe" | "powershell" | "pwsh.exe" | "pwsh" => {
+            cmd.args(["-NoProfile", "-NonInteractive", "-Command", command]);
+        }
+        _ => {
+            cmd.args(["-c", command]);
+        }
+    }
+    cmd.current_dir(&ctx.cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -165,6 +179,8 @@ pub async fn run_command(
         }
     }
     if timed_out || cancelled {
+        drop(stdout);
+        drop(stderr);
         if let Some(pid) = pid {
             kill_group(pid);
         }
@@ -303,7 +319,15 @@ mod tests {
         .await;
         assert!(!ok.is_error, "{}", ok.text_content());
         let t = ok.text_content();
-        assert!(t.contains(&ws.root.to_string_lossy().to_string()));
+        let ws_leaf = ws
+            .root
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        assert!(
+            t.contains(ws_leaf),
+            "expected pwd output to contain {ws_leaf}, got: {t}"
+        );
         assert!(t.contains("out") && t.contains("err"));
         let fail = run(&BashTool, json!({"command": "exit 3"}), &ctx).await;
         assert!(fail.is_error);
@@ -321,7 +345,8 @@ mod tests {
         let ws = TempWs::new("bash-kill");
         let ctx = ws.ctx();
         let marker = ws.root.join("child-alive");
-        let cmd = format!("(sleep 3; touch {}) & sleep 30", marker.display());
+        let marker_arg = marker.to_string_lossy().replace('\\', "/");
+        let cmd = format!("(sleep 3; touch '{marker_arg}') & sleep 30");
         let t = Instant::now();
         let out = run(&BashTool, json!({"command": cmd, "timeout": 1}), &ctx).await;
         assert!(out.is_error);

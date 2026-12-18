@@ -5,6 +5,7 @@
 
 # Harness runtime state and local databases
 .harness/
+.harness-state/
 *.db
 *.db-wal
 *.db-shm

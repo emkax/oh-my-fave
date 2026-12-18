@@ -15,6 +15,7 @@ pub mod permission;
 pub mod provider;
 pub mod redact;
 pub mod settings;
+pub mod shell_risk;
 pub mod tools;
 pub mod types;
 pub mod walk;

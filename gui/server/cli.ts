@@ -51,6 +51,8 @@ export interface RunOptions {
   /** Serialize with other state-changing calls (default false). */
   mutating?: boolean;
   timeoutMs?: number;
+  /** Use this state directory for one call instead of the workspace one. */
+  stateDir?: string;
 }
 
 export interface CliRunnerOptions {
@@ -190,7 +192,8 @@ export class CliRunner {
   }
 
   private exec<T>(args: string[], options: RunOptions): Promise<CliResult<T>> {
-    const ctx = this.getContext();
+    const baseCtx = this.getContext();
+    const ctx = options.stateDir ? { ...baseCtx, stateDir: options.stateDir } : baseCtx;
     const json = options.json ?? true;
     const timeoutMs = options.timeoutMs ?? this.timeoutMs;
     const argv = [...(ctx.binPrefixArgs ?? []), ...globalArgs(ctx, json), ...args];

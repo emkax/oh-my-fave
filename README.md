@@ -72,7 +72,12 @@ OhMyFAVE ships 15 versioned engineering workflows directly inside both the custo
 ```sh
 # Host & readiness checks
 ohmyfave --json doctor
+# Interactive TUI, direct backend launch, & native Rust agent
+ohmyfave
 ohmyfave tui --smoke-render
+ohmyfave --agent-backend native tui --smoke-render
+ohmyfave launch --role back-end --backend native --dir .
+ohmyfave-agent --role back-end --cwd .
 
 # Workspace intake, PM planning, templates, and approvals
 ohmyfave --json init --dir ./demo-ws
@@ -100,7 +105,16 @@ ohmyfave report <RUN_ID> --format md
 | XLSX / DOCX / PDF document intake & XLSX / DOCX export | Verified locally | Macro/XXE/JS/OpenAction payloads fail closed (`documents_tests.rs`) |
 | GitHub REST/GraphQL, outbox sync, HMAC-SHA256 webhooks & doc/design connectors | Verified via mock & loopback HTTP | Real `reqwest` tested against `TcpListener`; webhooks & connectors verified with mocks |
 | Workflow templates (`feature`, `bugfix`, `refactor`) & 64-tool deferred discovery | Verified locally | `>= 40%` token reduction verified across all 8 roles |
+| Native Rust agent (`ohmyfave-agent`) & CLI/TUI/workflow/role/skill integration | Verified on Windows & Linux | Supports `--role`, `.ohmyfave/roles` / `config/roles`, repo `skills/`, and `/workflows` bridge; see [`crates/harness-agent/README.md`](crates/harness-agent/README.md) |
+| Web & Electron Desktop GUI (`gui/`) | Verified locally | Loopback Bearer + CSP + sandboxed Electron (`desktop/main.ts`, `e2e/smoke.mjs`) |
 | Live LLM model prompting & live GitHub writes | Unverified (credential-gated) | Requires `ANTHROPIC_API_KEY`/`OPENAI_API_KEY` or `GITHUB_TOKEN` + explicit approval |
 | Live `docker run` workload / macOS `sandbox-exec` spawn / `cargo-audit` | Unverified on this host | `DockerContainer` ready via `doctor`; macOS SBPL tested as profile generator on Windows |
+
+## Dual Agent Backends, Desktop GUI, & Low-TBW Development
+
+- **Agent Backends (`pi` vs `native`):** Choose between guarded upstream Pi `0.85.1` (`--agent-backend pi`, default) and the standalone Rust agent runtime (`--agent-backend native` / `ohmyfave-agent`, [ADR-0006](docs/adr/0006-native-rust-agent.md)). Toggle at runtime inside the TUI with `b`, set `OHMYFAVE_AGENT_BACKEND=native`, pass `ohmyfave launch --role <role> --backend native`, or switch in GUI Settings (`Ctrl+,`).
+- **Desktop & Web GUI (`gui/`):** Implemented per [ADR-0005](docs/adr/0005-desktop-gui.md) with strict loopback binding, per-session Bearer tokens, zero `unsafe-inline` scripts, and a sandboxed Electron shell (`gui/desktop/main.ts`, `gui/desktop/preload.ts`). From `gui/`, run `npm run check`, `npm run e2e`, `npm run start`, or `npm run electron`.
+- **Windows & Linux Parity:** Both OS targets are supported first-class without removing POSIX isolation or shell behavior (`.\scripts\setup-pi.ps1` and `./scripts/setup-pi.sh`).
+- **Low-TBW / Low-Disk Builds:** On Windows PowerShell, source `. .\scripts\low-disk-cargo-env.ps1` (`CARGO_INCREMENTAL=0`, debuginfo `0`) before building or testing `-p harness-agent` / `-p harness-cli`; on Linux tmpfs setups, source `./scripts/ram-cargo-env.sh`.
 
 > **Important:** Mock adapters, `WindowsNativeHardened` (`verified: false`), and `TestFixtureOnly` boundaries are **not** production kernel isolation or live service verification. See [`docs/release-evidence.md`](docs/release-evidence.md), [`docs/setup.md`](docs/setup.md), [`docs/policies.md`](docs/policies.md), [`docs/recovery.md`](docs/recovery.md), [`docs/threat-model.md`](docs/threat-model.md), and [`docs/benchmark-report.md`](docs/benchmark-report.md).

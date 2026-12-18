@@ -726,6 +726,7 @@ dependencies = [
  "chrono",
  "clap",
  "crossterm",
+ "futures-util",
  "ratatui",
  "regex",
  "reqwest",

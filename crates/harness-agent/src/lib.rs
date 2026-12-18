@@ -7,6 +7,7 @@
 //! gate in the same process before it runs.
 
 pub mod abort;
+pub mod agent;
 pub mod diff;
 pub mod error;
 pub mod glob;

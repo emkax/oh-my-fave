@@ -15,6 +15,7 @@ base64 = "0.22"
 chrono.workspace = true
 clap.workspace = true
 crossterm.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 ratatui.workspace = true
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
 reqwest.workspace = true

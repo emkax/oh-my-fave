@@ -180,6 +180,135 @@ impl RoleProfile {
         "security",
         "devops",
     ];
+
+    /// Load a role profile from `.ohmyfave/roles/<name>.toml` or `config/roles/<name>.toml`,
+    /// falling back to the compiled built-in profile table.
+    pub fn load(name: &str, cwd: &Path) -> Option<Self> {
+        if !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            let file_name = format!("{name}.toml");
+            let candidates = [
+                crate::settings::project_dir(cwd)
+                    .join("roles")
+                    .join(&file_name),
+                cwd.join("config").join("roles").join(&file_name),
+            ];
+            for path in candidates {
+                if let Ok(raw) = std::fs::read_to_string(&path)
+                    && let Some(parsed) = parse_role_toml(name, &raw)
+                {
+                    return Some(parsed);
+                }
+            }
+        }
+        Self::builtin(name)
+    }
+}
+
+fn strip_toml_comments(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for line in raw.lines() {
+        let mut in_quotes = false;
+        let mut escaped = false;
+        let mut end = line.len();
+        for (i, ch) in line.char_indices() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            if ch == '\\' && in_quotes {
+                escaped = true;
+            } else if ch == '"' {
+                in_quotes = !in_quotes;
+            } else if ch == '#' && !in_quotes {
+                end = i;
+                break;
+            }
+        }
+        out.push_str(&line[..end]);
+        out.push('\n');
+    }
+    out
+}
+
+fn parse_toml_string_field(cleaned: &str, key: &str) -> Option<String> {
+    for line in cleaned.lines() {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed.strip_prefix(key) else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let Some(rest) = rest.strip_prefix('=') else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        if let Some(after_open) = rest.strip_prefix('"')
+            && let Some(close) = after_open.find('"')
+        {
+            return Some(after_open[..close].to_string());
+        }
+    }
+    None
+}
+
+fn parse_toml_string_array(cleaned: &str, key: &str) -> Option<Vec<String>> {
+    let mut pos = 0usize;
+    while let Some(found) = cleaned[pos..].find(key) {
+        let start = pos + found;
+        let line_start = cleaned[..start].rfind('\n').map_or(0, |i| i + 1);
+        if cleaned[line_start..start].trim().is_empty() {
+            let after_key = cleaned[start + key.len()..].trim_start();
+            if let Some(after_eq) = after_key.strip_prefix('=') {
+                let after_eq = after_eq.trim_start();
+                if let Some(after_bracket) = after_eq.strip_prefix('[') {
+                    let mut items = Vec::new();
+                    let mut chars = after_bracket.char_indices();
+                    while let Some((_, ch)) = chars.next() {
+                        if ch == ']' {
+                            return Some(items);
+                        }
+                        if ch == '"' {
+                            let mut val = String::new();
+                            let mut esc = false;
+                            for (_, c) in chars.by_ref() {
+                                if esc {
+                                    val.push(c);
+                                    esc = false;
+                                } else if c == '\\' {
+                                    esc = true;
+                                } else if c == '"' {
+                                    break;
+                                } else {
+                                    val.push(c);
+                                }
+                            }
+                            items.push(val);
+                        }
+                    }
+                }
+            }
+        }
+        pos = start + key.len();
+    }
+    None
+}
+
+fn parse_role_toml(name: &str, raw: &str) -> Option<RoleProfile> {
+    let cleaned = strip_toml_comments(raw);
+    let description = parse_toml_string_field(&cleaned, "description")
+        .unwrap_or_else(|| format!("Custom role {name}"));
+    let write_globs = parse_toml_string_array(&cleaned, "allowed_write_globs").unwrap_or_default();
+    let cmd_profiles =
+        parse_toml_string_array(&cleaned, "allowed_command_profiles").unwrap_or_default();
+    Some(RoleProfile {
+        name: name.to_string(),
+        description,
+        write_globs,
+        can_execute: !cmd_profiles.is_empty(),
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -865,5 +994,36 @@ mod tests {
         assert_eq!(Mode::parse("YOLO").unwrap(), Mode::Yolo);
         assert!(Mode::parse("god").is_err());
         assert_eq!(Mode::Yolo.next(), Mode::Plan);
+    }
+
+    #[test]
+    fn role_profile_load_prefers_project_override_and_config_toml() {
+        let ws = Ws::new();
+        std::fs::create_dir_all(ws.root.join("config/roles")).unwrap();
+        std::fs::create_dir_all(ws.root.join(".ohmyfave/roles")).unwrap();
+        std::fs::write(
+            ws.root.join("config/roles/back-end.toml"),
+            "role = \"back-end\"\ndescription = \"Repo backend\"\nallowed_write_globs = [\n  \"api/**\",\n]\nallowed_command_profiles = []\n",
+        )
+        .unwrap();
+        let from_config = RoleProfile::load("back-end", &ws.root).unwrap();
+        assert_eq!(from_config.description, "Repo backend");
+        assert_eq!(from_config.write_globs, vec!["api/**"]);
+        assert!(!from_config.can_execute);
+
+        std::fs::write(
+            ws.root.join(".ohmyfave/roles/back-end.toml"),
+            "description = \"Override backend\"\nallowed_write_globs = [\"svc/**\"]\nallowed_command_profiles = [\"cargo\"]\n",
+        )
+        .unwrap();
+        let from_override = RoleProfile::load("back-end", &ws.root).unwrap();
+        assert_eq!(from_override.description, "Override backend");
+        assert_eq!(from_override.write_globs, vec!["svc/**"]);
+        assert!(from_override.can_execute);
+        assert!(RoleProfile::load("../escape", &ws.root).is_none());
+        assert_eq!(
+            RoleProfile::load("testing", &ws.root).unwrap().name,
+            "testing"
+        );
     }
 }

@@ -99,6 +99,8 @@ pub struct DoctorSummary {
     pub git_detail: String,
     pub pi_ok: bool,
     pub pi_detail: String,
+    pub native_agent_ok: bool,
+    pub native_agent_detail: String,
     pub isolation_kind: String,
     pub isolation_verified: bool,
     pub mcp_count: usize,
@@ -120,6 +122,7 @@ pub struct TuiState {
     pub tool_events_count: usize,
     pub gate_results_count: usize,
     pub doctor: DoctorSummary,
+    pub agent_backend: String,
     pub workflows_enabled: bool,
     pub workflow_catalog: WorkflowCatalog,
     pub workflow_runs: Vec<WorkflowRunRecord>,
@@ -168,12 +171,13 @@ impl TuiState {
             tool_events_count: 0,
             gate_results_count: 0,
             doctor: probe_doctor(workspace_dir),
+            agent_backend: "pi".into(),
             workflows_enabled,
             workflow_catalog,
             workflow_runs: Vec::new(),
             read_model: TuiReadModel::default(),
             status_message:
-                "Ready. Press Enter to launch guarded interactive Pi, '/' for workflows/commands, or 'o' for offline preview."
+                "Ready. Press Enter to launch agent, 'b' to switch pi/native backend, '/' for workflows/commands, or 'o' for offline preview."
                     .into(),
         };
         state.refresh_store()?;
@@ -597,11 +601,15 @@ fn probe_doctor(workspace_dir: &Path) -> DoctorSummary {
         0
     };
 
+    let (native_agent_ok, native_agent_detail) = detect_native_agent_version();
+
     DoctorSummary {
         git_ok,
         git_detail,
         pi_ok,
         pi_detail,
+        native_agent_ok,
+        native_agent_detail,
         isolation_kind: format!("{:?}", isolation.kind),
         isolation_verified: isolation.verified,
         mcp_count,
@@ -627,6 +635,74 @@ fn find_pi_program() -> Option<String> {
         }
     }
     None
+}
+
+pub fn find_native_agent_program() -> Option<String> {
+    if let Ok(explicit) = std::env::var("OHMYFAVE_AGENT_BIN")
+        && !explicit.trim().is_empty()
+    {
+        let p = PathBuf::from(explicit.trim());
+        if p.is_file() {
+            return Some(p.to_string_lossy().into_owned());
+        }
+    }
+    let bin_name = if cfg!(windows) {
+        "ohmyfave-agent.exe"
+    } else {
+        "ohmyfave-agent"
+    };
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let sibling = dir.join(bin_name);
+        if sibling.is_file() {
+            return Some(sibling.to_string_lossy().into_owned());
+        }
+    }
+    let candidates: &[&str] = if cfg!(windows) {
+        &["ohmyfave-agent.exe", "ohmyfave-agent"]
+    } else {
+        &["ohmyfave-agent"]
+    };
+    for prog in candidates {
+        if let Ok(out) = Command::new(prog).arg("--version").output()
+            && out.status.success()
+        {
+            return Some((*prog).to_string());
+        }
+    }
+    None
+}
+
+pub fn detect_native_agent_version() -> (bool, String) {
+    let Some(prog) = find_native_agent_program() else {
+        return (false, "not found next to ohmyfave or on PATH".into());
+    };
+    match Command::new(&prog).arg("--version").output() {
+        Ok(out) if out.status.success() => {
+            let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            (true, format!("{prog} ({v})"))
+        }
+        Ok(out) => (
+            false,
+            format!(
+                "{prog} error: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+        ),
+        Err(e) => (false, format!("{prog} unavailable: {e}")),
+    }
+}
+
+fn normalize_backend(raw: &str) -> String {
+    if raw.eq_ignore_ascii_case("native")
+        || raw.eq_ignore_ascii_case("rust")
+        || raw.eq_ignore_ascii_case("ohmyfave-agent")
+    {
+        "native".into()
+    } else {
+        "pi".into()
+    }
 }
 
 pub fn render_snapshot_lines(state: &TuiState, width: u16, height: u16) -> Result<Vec<String>> {
@@ -683,6 +759,26 @@ pub fn run_smoke_render_with_options(
     runtime_mode: &str,
     workflows_enabled: bool,
 ) -> Result<()> {
+    run_smoke_render_with_backend(
+        project_id,
+        workspace_dir,
+        state_dir,
+        role,
+        runtime_mode,
+        workflows_enabled,
+        "pi",
+    )
+}
+
+pub fn run_smoke_render_with_backend(
+    project_id: &str,
+    workspace_dir: &Path,
+    state_dir: &Path,
+    role: Option<Role>,
+    runtime_mode: &str,
+    workflows_enabled: bool,
+    agent_backend: &str,
+) -> Result<()> {
     let mut state = TuiState::load_with_options(
         project_id,
         workspace_dir,
@@ -691,6 +787,7 @@ pub fn run_smoke_render_with_options(
         workflows_enabled,
     )?;
     state.read_model.runtime_mode = runtime_mode.to_string();
+    state.agent_backend = normalize_backend(agent_backend);
     for tab in TuiTab::ALL {
         state.active_tab = tab;
         let lines = render_snapshot_lines(&state, 100, 24)?;
@@ -745,6 +842,26 @@ pub fn run_tui_with_options(
     runtime_mode: &str,
     workflows_enabled: bool,
 ) -> Result<()> {
+    run_tui_with_backend(
+        project_id,
+        workspace_dir,
+        state_dir,
+        initial_role,
+        runtime_mode,
+        workflows_enabled,
+        "pi",
+    )
+}
+
+pub fn run_tui_with_backend(
+    project_id: &str,
+    workspace_dir: &Path,
+    state_dir: &Path,
+    initial_role: Option<Role>,
+    runtime_mode: &str,
+    workflows_enabled: bool,
+    agent_backend: &str,
+) -> Result<()> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return Err(HarnessError::Validation(
             "OhMyFAVE interactive TUI requires a TTY; pass `--smoke-render` or a subcommand (`doctor`, `plan`, `run`)"
@@ -760,6 +877,7 @@ pub fn run_tui_with_options(
         workflows_enabled,
     )?;
     state.read_model.runtime_mode = runtime_mode.to_string();
+    state.agent_backend = normalize_backend(agent_backend);
     enable_raw_mode().map_err(|e| HarnessError::Io(e.to_string()))?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen).map_err(|e| HarnessError::Io(e.to_string()))?;
@@ -859,6 +977,22 @@ fn run_event_loop<B: Backend + io::Write>(
                     state.refresh_store()?;
                     state.status_message = "Refreshed SQLite state and environment probes.".into();
                 }
+                KeyCode::Char('b') => {
+                    state.agent_backend = if state.agent_backend == "native" {
+                        "pi".into()
+                    } else {
+                        "native".into()
+                    };
+                    state.status_message = format!(
+                        "Active agent backend switched to '{}' (Enter launches {}).",
+                        state.agent_backend,
+                        if state.agent_backend == "native" {
+                            "ohmyfave-agent"
+                        } else {
+                            "guarded Pi"
+                        }
+                    );
+                }
                 KeyCode::Char('a') => {
                     if let Err(err) = state.record_operator_approval() {
                         state.status_message = format!("Approval failed: {err}");
@@ -883,7 +1017,7 @@ fn run_event_loop<B: Backend + io::Write>(
                         let _ = execute!(io::stdout(), LeaveAlternateScreen);
                         let _ = terminal.show_cursor();
 
-                        let launch_res = launch_interactive_pi(state, &rp);
+                        let launch_res = launch_interactive_agent(state, &rp);
 
                         let _ = enable_raw_mode();
                         let _ = execute!(io::stdout(), EnterAlternateScreen);
@@ -896,7 +1030,7 @@ fn run_event_loop<B: Backend + io::Write>(
                                 state.status_message = msg;
                             }
                             Err(err) => {
-                                state.status_message = format!("Pi launch notice: {err}");
+                                state.status_message = format!("Agent launch notice: {err}");
                             }
                         }
                     }
@@ -958,6 +1092,107 @@ fn preview_guarded_session(state: &TuiState, role_profile: &RoleProfile) -> Resu
         mat.skill_dirs.len(),
         mat.agent_dir.display()
     ))
+}
+
+pub fn launch_role_interactive(
+    project_id: &str,
+    workspace_dir: &Path,
+    state_dir: &Path,
+    role: Role,
+    runtime_mode: &str,
+    workflows_enabled: bool,
+    agent_backend: &str,
+) -> Result<String> {
+    let mut state = TuiState::load_with_options(
+        project_id,
+        workspace_dir,
+        state_dir,
+        Some(role),
+        workflows_enabled,
+    )?;
+    state.read_model.runtime_mode = runtime_mode.to_string();
+    state.agent_backend = normalize_backend(agent_backend);
+    let rp = state
+        .selected_role()
+        .cloned()
+        .ok_or_else(|| HarnessError::Validation(format!("role {role} not found")))?;
+    launch_interactive_agent(&state, &rp)
+}
+
+fn launch_interactive_agent(state: &TuiState, role_profile: &RoleProfile) -> Result<String> {
+    if state.agent_backend == "native" {
+        launch_interactive_native_agent(state, role_profile)
+    } else {
+        launch_interactive_pi(state, role_profile)
+    }
+}
+
+fn launch_interactive_native_agent(state: &TuiState, role_profile: &RoleProfile) -> Result<String> {
+    let Some(agent_prog) = find_native_agent_program() else {
+        return Err(HarnessError::Runtime(
+            "ohmyfave-agent binary was not found next to ohmyfave or on PATH; build `cargo build -p harness-agent --bin ohmyfave-agent` or set OHMYFAVE_AGENT_BIN".into(),
+        ));
+    };
+
+    let store = SqliteStore::open(&state.state_dir)?;
+    let pid = ProjectId::new(&state.project_id)?;
+    let abs =
+        fs::canonicalize(&state.workspace_dir).unwrap_or_else(|_| state.workspace_dir.clone());
+    store.create_or_get_project(&ProjectRecord {
+        id: pid.clone(),
+        name: pid.as_str().to_string(),
+        repo_path: abs.to_string_lossy().into_owned(),
+        created_at: Utc::now(),
+    })?;
+
+    let run_id = RunId::new(format!(
+        "run-native-{}",
+        &Uuid::new_v4().simple().to_string()[..8]
+    ))?;
+    store.create_run(&RunRecord {
+        id: run_id.clone(),
+        project_id: pid.clone(),
+        plan_id: None,
+        role: role_profile.role,
+        status: RunStatus::Running,
+        revision: 1,
+        policy_revision: 0,
+        created_at: Utc::now(),
+        updated_at: Utc::now(),
+    })?;
+
+    let mut cmd = Command::new(&agent_prog);
+    cmd.arg("--role")
+        .arg(role_profile.role.as_str())
+        .arg("--cwd")
+        .arg(&state.workspace_dir)
+        .current_dir(&state.workspace_dir)
+        .env("HARNESS_INTERACTIVE_ROLE", role_profile.role.as_str())
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit());
+    if let Ok(exe) = std::env::current_exe() {
+        cmd.env("OHMYFAVE_BIN", exe);
+    }
+
+    match cmd.status() {
+        Ok(status) => {
+            let final_status = if status.success() {
+                RunStatus::Completed
+            } else {
+                RunStatus::Failed
+            };
+            let _ = store.update_run_status_cas(&pid, &run_id, 1, final_status);
+            Ok(format!(
+                "Native agent interactive session for {} exited with {}",
+                role_profile.role, status
+            ))
+        }
+        Err(err) => {
+            let _ = store.update_run_status_cas(&pid, &run_id, 1, RunStatus::Failed);
+            Err(HarnessError::Runtime(format!("spawn {agent_prog}: {err}")))
+        }
+    }
 }
 
 fn launch_interactive_pi(state: &TuiState, role_profile: &RoleProfile) -> Result<String> {

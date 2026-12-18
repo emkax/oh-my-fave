@@ -388,7 +388,7 @@ async fn handle(sh: Arc<Shared>, cmd: Value) -> Option<tokio::task::JoinHandle<(
                 .await
                 .commands()
                 .into_iter()
-                .filter(|c| c.source != "builtin")
+                .filter(|c| matches!(c.source, "prompt" | "skill"))
                 .map(|c| json!({"name": c.name, "description": c.description, "source": c.source, "sourceInfo": {"path": c.path, "source": "local", "scope": "user", "origin": "top-level"}}))
                 .collect();
             write_line(&sh.out, &reply(Ok(Some(json!({"commands": cmds}))))).await;

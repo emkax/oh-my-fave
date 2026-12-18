@@ -479,7 +479,15 @@ fn draw_footer(
         _ => vec![
             ("Tab", "views".into()),
             ("j/k", "role".into()),
-            ("Enter", "launch Pi".into()),
+            (
+                "Enter",
+                if state.agent_backend == "native" {
+                    "launch Agent".into()
+                } else {
+                    "launch Pi".into()
+                },
+            ),
+            ("b", format!("backend:{}", state.agent_backend)),
             ("/", "palette".into()),
             ("w", "worker".into()),
             ("x", "tool".into()),
@@ -575,6 +583,16 @@ fn role_detail_lines(state: &TuiState) -> Vec<Line<'static>> {
             Span::styled(" | ", fg(t.faint)),
             muted("Mode: "),
             Span::styled(state.read_model.runtime_mode.clone(), fg(t.accent2)),
+            Span::styled(" | ", fg(t.faint)),
+            muted("Backend: "),
+            Span::styled(
+                if state.agent_backend == "native" {
+                    "native (ohmyfave-agent)".to_string()
+                } else {
+                    "pi (guarded Pi CLI)".to_string()
+                },
+                fg(t.ok),
+            ),
         ]),
     ]
 }
@@ -1233,9 +1251,11 @@ fn draw_doctor_tab(frame: &mut Frame<'_>, area: Rect, state: &TuiState) {
     let d = &state.doctor;
     let body = format!(
         "Runtime Mode:       {}\n\
+         Agent Backend:      {}\n\
          Workflows Mode:     {}\n\
          Git CLI:            {} ({})\n\
          Pi CLI (0.85.1):    {} ({})\n\
+         Native Agent CLI:   {} ({})\n\
          Isolation Backend:  {} (verified={})\n\
          Vetted MCP Servers: {}\n\
          Loaded Skills:      {}\n\
@@ -1245,6 +1265,7 @@ fn draw_doctor_tab(frame: &mut Frame<'_>, area: Rect, state: &TuiState) {
          Durable State Dir:  {}\n\
          Fail-Closed Rule:   Unverified host environments cannot execute live external writes.",
         state.read_model.runtime_mode,
+        state.agent_backend,
         if state.workflows_enabled {
             format!(
                 "enabled ({} bundled)",
@@ -1261,6 +1282,12 @@ fn draw_doctor_tab(frame: &mut Frame<'_>, area: Rect, state: &TuiState) {
         d.git_detail,
         if d.pi_ok { "[OK ✓]" } else { "[CHECK ⚠]" },
         d.pi_detail,
+        if d.native_agent_ok {
+            "[OK ✓]"
+        } else {
+            "[CHECK ⚠]"
+        },
+        d.native_agent_detail,
         d.isolation_kind,
         d.isolation_verified,
         d.mcp_count,

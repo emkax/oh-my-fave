@@ -62,6 +62,21 @@ impl WorkflowsModeArg {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum AgentBackendArg {
+    Pi,
+    Native,
+}
+
+impl AgentBackendArg {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pi => "pi",
+            Self::Native => "native",
+        }
+    }
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "ohmyfave",
@@ -93,6 +108,10 @@ struct Cli {
     #[arg(long, global = true, value_enum)]
     workflows_mode: Option<WorkflowsModeArg>,
 
+    /// Interactive agent runtime backend (`pi` uses guarded Pi CLI; `native` uses `ohmyfave-agent`)
+    #[arg(long, global = true, value_enum)]
+    agent_backend: Option<AgentBackendArg>,
+
     #[command(subcommand)]
     command: Option<Commands>,
 }
@@ -115,6 +134,16 @@ impl Cli {
         match std::env::var("OHMYFAVE_WORKFLOWS_MODE").ok().as_deref() {
             Some("disabled" | "off" | "false" | "0") => WorkflowsModeArg::Disabled,
             _ => WorkflowsModeArg::Enabled,
+        }
+    }
+
+    fn effective_agent_backend(&self) -> AgentBackendArg {
+        if let Some(b) = self.agent_backend {
+            return b;
+        }
+        match std::env::var("OHMYFAVE_AGENT_BACKEND").ok().as_deref() {
+            Some("native" | "rust" | "ohmyfave-agent") => AgentBackendArg::Native,
+            _ => AgentBackendArg::Pi,
         }
     }
 }
@@ -194,6 +223,15 @@ enum Commands {
         smoke_render: bool,
         #[arg(long)]
         role: Option<String>,
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+    },
+    /// Directly launch an interactive agent session for a specific role (`pi` or `native`)
+    Launch {
+        #[arg(long)]
+        role: String,
+        #[arg(long, value_enum)]
+        backend: Option<AgentBackendArg>,
         #[arg(long, default_value = ".")]
         dir: PathBuf,
     },
@@ -543,13 +581,14 @@ fn run_cli(cli: &Cli) -> Result<()> {
     match &cli.command {
         None => {
             if !cli.json && io::stdin().is_terminal() && io::stdout().is_terminal() {
-                tui::run_tui_with_options(
+                tui::run_tui_with_backend(
                     &cli.project,
                     Path::new("."),
                     &cli.state_dir,
                     None,
                     cli.effective_runtime_mode().as_str(),
                     cli.effective_workflows_mode().is_enabled(),
+                    cli.effective_agent_backend().as_str(),
                 )
             } else {
                 use clap::CommandFactory;
@@ -567,46 +606,76 @@ fn run_cli(cli: &Cli) -> Result<()> {
             let parsed_role = role.as_deref().map(str::parse::<Role>).transpose()?;
             let mode_str = cli.effective_runtime_mode().as_str();
             let wf_enabled = cli.effective_workflows_mode().is_enabled();
+            let backend_str = cli.effective_agent_backend().as_str();
             if *smoke_render {
-                tui::run_smoke_render_with_options(
+                tui::run_smoke_render_with_backend(
                     &cli.project,
                     dir,
                     &cli.state_dir,
                     parsed_role,
                     mode_str,
                     wf_enabled,
+                    backend_str,
                 )
             } else {
-                tui::run_tui_with_options(
+                tui::run_tui_with_backend(
                     &cli.project,
                     dir,
                     &cli.state_dir,
                     parsed_role,
                     mode_str,
                     wf_enabled,
+                    backend_str,
                 )
             }
+        }
+        Some(Commands::Launch { role, backend, dir }) => {
+            let parsed_role = role.parse::<Role>()?;
+            let mode_str = cli.effective_runtime_mode().as_str();
+            let wf_enabled = cli.effective_workflows_mode().is_enabled();
+            let backend_str = backend
+                .unwrap_or_else(|| cli.effective_agent_backend())
+                .as_str();
+            let summary = tui::launch_role_interactive(
+                &cli.project,
+                dir,
+                &cli.state_dir,
+                parsed_role,
+                mode_str,
+                wf_enabled,
+                backend_str,
+            )?;
+            let val = json!({
+                "role": parsed_role.as_str(),
+                "backend": backend_str,
+                "summary": summary,
+            });
+            emit_output(cli.json, &val, &summary);
+            Ok(())
         }
         Some(Commands::Version) => {
             let mode_str = cli.effective_runtime_mode().as_str();
             let wf_mode = cli.effective_workflows_mode();
+            let backend_str = cli.effective_agent_backend().as_str();
             let val = json!({
                 "name": "OhMyFAVE",
                 "harness": env!("CARGO_PKG_VERSION"),
                 "pinned_pi_version": PINNED_PI_VERSION,
                 "runtime_mode": mode_str,
                 "workflows_mode": wf_mode.as_str(),
+                "agent_backend": backend_str,
                 "schema_version": 1,
             });
             emit_output(
                 cli.json,
                 &val,
                 &format!(
-                    "OhMyFAVE {} (pinned Pi {}, mode={}, workflows={})",
+                    "OhMyFAVE {} (pinned Pi {}, mode={}, workflows={}, backend={})",
                     env!("CARGO_PKG_VERSION"),
                     PINNED_PI_VERSION,
                     mode_str,
-                    wf_mode.as_str()
+                    wf_mode.as_str(),
+                    backend_str
                 ),
             );
             Ok(())
@@ -637,6 +706,7 @@ fn run_cli(cli: &Cli) -> Result<()> {
         Some(Commands::Doctor { skills_dir }) => {
             let (git_ok, git_detail) = detect_git_version();
             let (pi_ok, pi_detail) = detect_pi_version();
+            let (native_agent_ok, native_agent_detail) = tui::detect_native_agent_version();
             let isolation = IsolationProbe::probe();
             let profiles = RoleProfile::load_embedded_defaults()?;
             let mcp = McpRegistry::load_embedded_defaults()?;
@@ -652,6 +722,7 @@ fn run_cli(cli: &Cli) -> Result<()> {
 
             let mode_str = cli.effective_runtime_mode().as_str();
             let wf_mode = cli.effective_workflows_mode();
+            let backend_str = cli.effective_agent_backend().as_str();
             let workflow_count = if wf_mode.is_enabled() {
                 WorkflowCatalog::load_embedded_defaults()
                     .map(|c| c.entries().len())
@@ -662,6 +733,8 @@ fn run_cli(cli: &Cli) -> Result<()> {
             let val = json!({
                 "git": { "ok": git_ok, "detail": git_detail },
                 "pi": { "pinned": PINNED_PI_VERSION, "matches_pinned": pi_ok, "detail": pi_detail },
+                "native_agent": { "ok": native_agent_ok, "detail": native_agent_detail },
+                "agent_backend": backend_str,
                 "runtime_mode": mode_str,
                 "workflows_mode": wf_mode.as_str(),
                 "workflow_count": workflow_count,
@@ -677,7 +750,7 @@ fn run_cli(cli: &Cli) -> Result<()> {
                 "live_network_mode": if github_token_present && llm_creds_present { "available" } else { "offline-mock-only" },
             });
             let human = format!(
-                "Doctor Report:\n- Git: {git_detail} (ok={git_ok})\n- Pi (pinned {PINNED_PI_VERSION}): {pi_detail} (ok={pi_ok}) | mode={mode_str} | workflows={} ({workflow_count})\n- Isolation: {:?} (verified={})\n- SQLite Store: ok={store_ok}\n- Roles: {}, MCP servers: {}, Skills: {skills_count}\n- Credentials present (values hidden): github_token={github_token_present}, llm_api_key={llm_creds_present}",
+                "Doctor Report:\n- Git: {git_detail} (ok={git_ok})\n- Pi (pinned {PINNED_PI_VERSION}): {pi_detail} (ok={pi_ok}) | mode={mode_str} | workflows={} ({workflow_count})\n- Native Agent (ohmyfave-agent): {native_agent_detail} (ok={native_agent_ok}) | active_backend={backend_str}\n- Isolation: {:?} (verified={})\n- SQLite Store: ok={store_ok}\n- Roles: {}, MCP servers: {}, Skills: {skills_count}\n- Credentials present (values hidden): github_token={github_token_present}, llm_api_key={llm_creds_present}",
                 wf_mode.as_str(),
                 isolation.kind,
                 isolation.verified,

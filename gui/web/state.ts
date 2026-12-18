@@ -58,6 +58,7 @@ export const sideVisible = stored('sideVisible', true);
 export const sideWidth = stored('sideWidth', 280);
 export const panelVisible = stored('panelVisible', true);
 export const panelHeight = stored('panelHeight', 240);
+export const terminalFontSize = stored('terminalFontSize', 13);
 export const panelTab = stored<PanelTab>('panelTab', 'terminal');
 export const agentPanelVisible = stored('agentPanelVisible', true);
 export const agentPanelWidth = stored('agentPanelWidth', 340);

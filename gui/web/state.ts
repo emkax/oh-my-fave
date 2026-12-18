@@ -65,6 +65,13 @@ export const managerView = stored<ManagerView>('managerView', 'inbox');
 export const selectedRole = stored('selectedRole', 'god-mode');
 export const activeTerminal = signal<string | null>(null);
 
+// Agent Manager selections, so one view can open an item in another.
+export const selectedPlan = signal<{ planId: string; revision: number } | null>(null);
+export const selectedWorkflowRun = signal<string | null>(null);
+export const selectedRun = signal<string | null>(null);
+export const workflowsTab = signal<'runs' | 'catalog'>('runs');
+export const launcherCommand = signal<string | null>(null);
+
 // --- Server status --------------------------------------------------------------------
 export interface Status {
   guiVersion: string;

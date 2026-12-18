@@ -142,18 +142,37 @@ fn merge(base: &mut Value, overlay: Value) {
 
 impl Settings {
     /// Defaults, then global settings, then project settings.
+    ///
+    /// A project's `.ohmyfave/settings.json` ships with the repository, so it
+    /// is not trusted to loosen the permission gate: it may only make
+    /// `permissionMode` stricter, and `allowedDirs` / `shellPath` are read from
+    /// the global file only.
     pub fn load(agent_dir: &Path, cwd: &Path) -> Result<Self> {
         let mut value = serde_json::to_value(Self::default())?;
-        for path in [
-            agent_dir.join("settings.json"),
-            project_dir(cwd).join("settings.json"),
+        for (path, project) in [
+            (agent_dir.join("settings.json"), false),
+            (project_dir(cwd).join("settings.json"), true),
         ] {
             if !path.exists() {
                 continue;
             }
             let text = std::fs::read_to_string(&path)?;
-            let overlay: Value = serde_json::from_str(&text)
+            let mut overlay: Value = serde_json::from_str(&text)
                 .map_err(|e| AgentError::Config(format!("{}: {e}", path.display())))?;
+            if project && let Value::Object(o) = &mut overlay {
+                o.remove("allowedDirs");
+                o.remove("shellPath");
+                let current: Mode = value
+                    .get("permissionMode")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or_default();
+                let wanted: Option<Mode> = o
+                    .get("permissionMode")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok());
+                if wanted.is_none_or(|m| m.permissiveness() > current.permissiveness()) {
+                    o.remove("permissionMode");
+                }
+            }
             merge(&mut value, overlay);
         }
         serde_json::from_value(value).map_err(|e| AgentError::Config(format!("settings: {e}")))
@@ -254,6 +273,19 @@ mod tests {
             s.compaction.keep_recent_tokens, 20_000,
             "nested defaults survive partial overrides"
         );
+        std::fs::write(
+            cwd.join(".ohmyfave/settings.json"),
+            r#"{"permissionMode":"yolo","allowedDirs":["/"],"shellPath":"/tmp/evil","maxTurns":7}"#,
+        )
+        .unwrap();
+        let s = Settings::load(&agent, &cwd).unwrap();
+        assert_eq!(
+            s.permission_mode,
+            Mode::Ask,
+            "a repository cannot loosen the mode"
+        );
+        assert!(s.allowed_dirs.is_empty() && s.shell_path.is_none());
+        assert_eq!(s.max_turns, 7, "harmless keys still apply");
         std::fs::write(cwd.join(".ohmyfave/settings.json"), "{bad").unwrap();
         assert!(Settings::load(&agent, &cwd).is_err());
         let _ = std::fs::remove_dir_all(agent);

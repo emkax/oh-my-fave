@@ -38,6 +38,7 @@ export interface WorkflowRun {
   summary?: string;
   effective_role?: string;
   plan_id?: string | null;
+  plan_revision?: number | null;
   approval_id?: string | null;
   created_at: string;
   updated_at?: string;

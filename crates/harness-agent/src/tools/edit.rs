@@ -232,6 +232,15 @@ impl Tool for EditTool {
         }
     }
 
+    fn preview(&self, args: &Value, ctx: &ToolContext) -> Option<String> {
+        let path = ctx.resolve(args.get("path")?.as_str()?);
+        let edits = parse_edits(args).ok()?;
+        let content = std::fs::read_to_string(&path).ok()?;
+        let (updated, _) = apply(&content, &edits).ok()?;
+        let (diff, _) = unified(&content, &updated, &ctx.display(&path), 3);
+        Some(ctx.redactor.redact(&diff))
+    }
+
     fn execute<'a>(
         &'a self,
         args: Value,

@@ -204,6 +204,11 @@ pub trait Tool: Send + Sync {
     fn kind(&self) -> ToolKind;
     /// Short label for UIs, for example `read src/main.rs:10-60`.
     fn summary(&self, args: &Value) -> String;
+    /// What the call would change, shown when asking for approval (for
+    /// example a unified diff). Must not modify anything.
+    fn preview(&self, _args: &Value, _ctx: &ToolContext) -> Option<String> {
+        None
+    }
     fn execute<'a>(
         &'a self,
         args: Value,

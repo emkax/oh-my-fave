@@ -79,6 +79,14 @@ impl Tool for WriteTool {
         format!("{} ({lines} lines)", args["path"].as_str().unwrap_or("?"))
     }
 
+    fn preview(&self, args: &Value, ctx: &ToolContext) -> Option<String> {
+        let path = ctx.resolve(args.get("path")?.as_str()?);
+        let content = args.get("content")?.as_str()?;
+        let old = std::fs::read_to_string(&path).unwrap_or_default();
+        let (diff, _) = unified(&old, content, &ctx.display(&path), 3);
+        Some(ctx.redactor.redact(&diff))
+    }
+
     fn execute<'a>(
         &'a self,
         args: Value,

@@ -200,9 +200,13 @@ export class TerminalManager {
       const sh = defaultShell(env);
       return { spec: { file: sh.file, args: sh.args, cwd, env, cols, rows }, title: sh.file.split(/[\\/]/).pop() ?? 'shell', command: sh.file };
     }
-    if (kind === 'agent' && role && this.app.settings.agentBackend === 'native' && this.app.agentBin) {
-      const ctx = this.app.cliContext();
-      if (this.app.bin && !(ctx.binPrefixArgs?.length)) {
+    const ctx = this.app.cliContext();
+    const wantsNative =
+      (ctx.binPrefixArgs?.length ?? 0) === 0 &&
+      this.app.settings.agentBackend !== 'pi' &&
+      Boolean(this.app.agentBin);
+    if (kind === 'agent' && role && wantsNative && this.app.agentBin) {
+      if (this.app.bin) {
         env.OHMYFAVE_BIN = this.app.bin;
       }
       env.HARNESS_INTERACTIVE_ROLE = role;
@@ -214,7 +218,6 @@ export class TerminalManager {
       };
     }
     if (!this.app.bin) throw new ValidationError('ohmyfave binary not found; set --ohmyfave-bin or OHMYFAVE_BIN');
-    const ctx = this.app.cliContext();
     const args = [...globalArgs(ctx, false), 'tui', `--dir=${cwd}`];
     if (role) args.push(`--role=${role}`);
     const display = ['ohmyfave', 'tui', '--dir=.', ...(role ? [`--role=${role}`] : [])].join(' ');
@@ -236,7 +239,11 @@ export class TerminalManager {
     const { spec, title, command } = this.spawnSpec(kind, role, cols, rows);
     const pty = this.factory(spec);
     const id = `term-${randomBytes(6).toString('hex')}`;
-    const usesNativeAgent = kind === 'agent' && this.app.settings.agentBackend === 'native' && Boolean(this.app.agentBin);
+    const usesNativeAgent =
+      kind === 'agent' &&
+      (this.app.cliContext().binPrefixArgs?.length ?? 0) === 0 &&
+      this.app.settings.agentBackend !== 'pi' &&
+      Boolean(this.app.agentBin);
     const term: Term = {
       info: { id, kind, role, title, command, cwd: spec.cwd, cols, rows, createdAt: new Date().toISOString(), exited: false, exitCode: null },
       pty,

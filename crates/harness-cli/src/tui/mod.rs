@@ -171,7 +171,7 @@ impl TuiState {
             tool_events_count: 0,
             gate_results_count: 0,
             doctor: probe_doctor(workspace_dir),
-            agent_backend: "pi".into(),
+            agent_backend: "native".into(),
             workflows_enabled,
             workflow_catalog,
             workflow_runs: Vec::new(),
@@ -695,13 +695,10 @@ pub fn detect_native_agent_version() -> (bool, String) {
 }
 
 fn normalize_backend(raw: &str) -> String {
-    if raw.eq_ignore_ascii_case("native")
-        || raw.eq_ignore_ascii_case("rust")
-        || raw.eq_ignore_ascii_case("ohmyfave-agent")
-    {
-        "native".into()
-    } else {
+    if raw.eq_ignore_ascii_case("pi") || raw.eq_ignore_ascii_case("guarded-pi") {
         "pi".into()
+    } else {
+        "native".into()
     }
 }
 
@@ -766,7 +763,7 @@ pub fn run_smoke_render_with_options(
         role,
         runtime_mode,
         workflows_enabled,
-        "pi",
+        "native",
     )
 }
 
@@ -849,7 +846,7 @@ pub fn run_tui_with_options(
         initial_role,
         runtime_mode,
         workflows_enabled,
-        "pi",
+        "native",
     )
 }
 

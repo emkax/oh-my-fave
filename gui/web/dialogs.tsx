@@ -276,7 +276,9 @@ function SettingsDialog(): JSX.Element | null {
             <label class="field">
               <span>Interactive Agent Backend</span>
               <select value={agentBackend} onChange={(e) => setAgentBackend(e.currentTarget.value)}>
-                <option value="">Default (Guarded Pi CLI)</option>
+                <option value="">
+                  Default (Native Rust Agent — {st?.nativeAgentFound ? 'ohmyfave-agent detected' : 'ohmyfave-agent'})
+                </option>
                 <option value="pi">Pi CLI (0.85.1 guarded isolation)</option>
                 <option value="native">
                   Native Rust Agent ({st?.nativeAgentFound ? 'ohmyfave-agent detected' : 'ohmyfave-agent not found'})

@@ -108,7 +108,7 @@ struct Cli {
     #[arg(long, global = true, value_enum)]
     workflows_mode: Option<WorkflowsModeArg>,
 
-    /// Interactive agent runtime backend (`pi` uses guarded Pi CLI; `native` uses `ohmyfave-agent`)
+    /// Interactive agent runtime backend (defaults to `native` `ohmyfave-agent`; pass `pi` or set `OHMYFAVE_AGENT_BACKEND=pi` for guarded Pi)
     #[arg(long, global = true, value_enum)]
     agent_backend: Option<AgentBackendArg>,
 
@@ -142,8 +142,8 @@ impl Cli {
             return b;
         }
         match std::env::var("OHMYFAVE_AGENT_BACKEND").ok().as_deref() {
-            Some("native" | "rust" | "ohmyfave-agent") => AgentBackendArg::Native,
-            _ => AgentBackendArg::Pi,
+            Some("pi" | "guarded-pi") => AgentBackendArg::Pi,
+            _ => AgentBackendArg::Native,
         }
     }
 }

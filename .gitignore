@@ -26,6 +26,10 @@
 pi-bridge/dist/
 *.tsbuildinfo
 
+# Desktop GUI build output and e2e scratch artifacts
+gui/dist/
+gui/e2e/out/
+
 # Logs & temporary files
 *.log
 *.tmp

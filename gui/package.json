@@ -1,0 +1,44 @@
+{
+  "name": "ohmyfave-gui",
+  "version": "0.1.0",
+  "private": true,
+  "description": "OhMyFAVE Desktop: Antigravity-style Editor + Agent Manager GUI that drives the ohmyfave Rust control plane through its --json CLI.",
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/desktop/main.cjs",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test --test-concurrency=1 \"tests/**/*.test.ts\"",
+    "start": "npm run build && node dist/server/main.mjs --open",
+    "serve": "node dist/server/main.mjs",
+    "desktop": "npm run build && electron .",
+    "e2e": "npm run build && node e2e/smoke.mjs",
+    "check": "npm run typecheck && npm test && npm run build"
+  },
+  "dependencies": {
+    "node-pty": "1.1.0",
+    "ws": "8.23.3"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@types/ws": "8.18.2",
+    "@vscode/codicons": "0.0.46-24",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "electron": "45.8.1",
+    "esbuild": "0.28.2",
+    "marked": "18.4.2",
+    "monaco-editor": "0.58.0",
+    "playwright-core": "1.66.1",
+    "preact": "11.3.0",
+    "typescript": "6.0.3"
+  },
+  "allowScripts": {
+    "node-pty@1.1.0": true,
+    "esbuild@0.28.2": true
+  }
+}

@@ -1,0 +1,27 @@
+//! OhMyFAVE native coding agent.
+//!
+//! A Rust rewrite of the Pi coding agent's core: streaming model
+//! providers, coding tools, an agent loop with steering and follow-up
+//! queues, tree-structured JSONL sessions, compaction, and a
+//! Pi-compatible RPC mode. Unlike Pi, every tool call passes a permission
+//! gate in the same process before it runs.
+
+pub mod abort;
+pub mod error;
+pub mod model;
+pub mod permission;
+pub mod redact;
+pub mod settings;
+pub mod types;
+
+pub use abort::AbortSignal;
+pub use error::{AgentError, ProviderErrorKind, Result};
+pub use model::{Api, ModelInfo, ModelRegistry, ThinkingLevel};
+pub use permission::Mode;
+pub use settings::Settings;
+pub use types::{
+    AssistantMessage, Content, Message, StopReason, ToolCall, ToolResultMessage, ToolSpec, Usage,
+    UserMessage,
+};
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -117,10 +117,29 @@ pub struct ToolContext {
     pub extra_env: Arc<Vec<(String, String)>>,
 }
 
+/// Strips Windows extended-length verbatim prefixes (`\\?\` / `\\?\UNC\`) so canonical
+/// paths remain compatible with display, globbing, and CLI expectations while preserving
+/// exact Unix paths unchanged.
+pub fn strip_verbatim_prefix(p: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let s = p.to_string_lossy();
+        if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
+        if let Some(rest) = s.strip_prefix(r"\\?\") {
+            return PathBuf::from(rest);
+        }
+    }
+    p
+}
+
 impl ToolContext {
     pub fn new(cwd: impl Into<PathBuf>) -> Self {
         let cwd = cwd.into();
-        let cwd = std::fs::canonicalize(&cwd).unwrap_or(cwd);
+        let cwd = std::fs::canonicalize(&cwd)
+            .map(strip_verbatim_prefix)
+            .unwrap_or(cwd);
         Self {
             cwd,
             shell: default_shell(),
@@ -189,12 +208,44 @@ pub fn normalize(p: &Path) -> PathBuf {
 }
 
 pub fn default_shell() -> String {
-    for s in ["/bin/bash", "/usr/bin/bash", "/bin/zsh", "/bin/sh"] {
-        if Path::new(s).exists() {
-            return s.into();
+    #[cfg(windows)]
+    {
+        if let Ok(explicit) = std::env::var("OHMYFAVE_SHELL")
+            && Path::new(&explicit).exists()
+        {
+            return explicit;
         }
+        for candidate in [
+            r"C:\Program Files\Git\bin\bash.exe",
+            r"C:\Program Files\Git\usr\bin\bash.exe",
+            r"C:\msys64\usr\bin\bash.exe",
+            r"C:\msys64\usr\bin\sh.exe",
+        ] {
+            if Path::new(candidate).exists() {
+                return candidate.into();
+            }
+        }
+        if let Some(path_var) = std::env::var_os("PATH") {
+            for bin in ["bash.exe", "sh.exe", "pwsh.exe", "powershell.exe"] {
+                for dir in std::env::split_paths(&path_var) {
+                    let cand = dir.join(bin);
+                    if cand.is_file() {
+                        return cand.to_string_lossy().into_owned();
+                    }
+                }
+            }
+        }
+        std::env::var("COMSPEC").unwrap_or_else(|_| "powershell.exe".into())
     }
-    "sh".into()
+    #[cfg(not(windows))]
+    {
+        for s in ["/bin/bash", "/usr/bin/bash", "/bin/zsh", "/bin/sh"] {
+            if Path::new(s).exists() {
+                return s.into();
+            }
+        }
+        "sh".into()
+    }
 }
 
 pub trait Tool: Send + Sync {
@@ -335,7 +386,7 @@ pub(crate) mod testutil {
             ));
             std::fs::create_dir_all(&root).unwrap();
             Self {
-                root: std::fs::canonicalize(root).unwrap(),
+                root: strip_verbatim_prefix(std::fs::canonicalize(root).unwrap()),
             }
         }
 
@@ -373,7 +424,13 @@ mod tests {
         assert_eq!(ctx.resolve("a/./b/../c.rs"), cwd.join("a/c.rs"));
         assert_eq!(ctx.display(&cwd.join("src/x.rs")), "src/x.rs");
         assert_eq!(ctx.display(&cwd), ".");
+        #[cfg(unix)]
         assert_eq!(ctx.resolve("/etc/hosts"), PathBuf::from("/etc/hosts"));
+        #[cfg(windows)]
+        assert_eq!(
+            ctx.resolve(r"C:\Windows\System32\drivers\etc\hosts"),
+            PathBuf::from(r"C:\Windows\System32\drivers\etc\hosts")
+        );
     }
 
     #[test]

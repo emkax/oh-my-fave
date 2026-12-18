@@ -108,12 +108,19 @@ fn now_iso() -> String {
 }
 
 pub fn sessions_dir(agent_dir: &Path, cwd: &Path) -> PathBuf {
-    let s = cwd.to_string_lossy();
-    let slug: String = s
+    let raw = cwd.to_string_lossy();
+    let normalized = if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        raw.into_owned()
+    };
+    let slug: String = normalized
         .trim_start_matches(['/', '\\'])
         .chars()
         .map(|c| {
-            if matches!(c, '/' | '\\' | ':') {
+            if matches!(c, '/' | '\\' | ':' | '?' | '*' | '"' | '<' | '>' | '|') {
                 '-'
             } else {
                 c

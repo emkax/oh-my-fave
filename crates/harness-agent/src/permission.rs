@@ -19,7 +19,7 @@ use serde_json::Value;
 use crate::error::{AgentError, Result};
 use crate::glob::Glob;
 use crate::shell_risk::{Risk, assess};
-use crate::tools::{Tool, ToolContext, ToolKind};
+use crate::tools::{Tool, ToolContext, ToolKind, strip_verbatim_prefix};
 
 /// How much the agent may do without asking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -354,7 +354,7 @@ pub fn real_location(p: &Path) -> PathBuf {
     let mut tail = Vec::new();
     loop {
         if let Ok(real) = std::fs::canonicalize(&probe) {
-            let mut out = real;
+            let mut out = strip_verbatim_prefix(real);
             for t in tail.iter().rev() {
                 out.push(t);
             }
@@ -382,7 +382,9 @@ pub struct Gate {
 impl Gate {
     pub fn new(mode: Mode, cwd: impl Into<PathBuf>) -> Self {
         let cwd = cwd.into();
-        let cwd = std::fs::canonicalize(&cwd).unwrap_or(cwd);
+        let cwd = std::fs::canonicalize(&cwd)
+            .map(strip_verbatim_prefix)
+            .unwrap_or(cwd);
         Self {
             mode,
             role: None,
@@ -400,7 +402,11 @@ impl Gate {
     pub fn with_allowed_dirs(mut self, dirs: Vec<PathBuf>) -> Self {
         self.allowed_dirs = dirs
             .into_iter()
-            .map(|d| std::fs::canonicalize(&d).unwrap_or(d))
+            .map(|d| {
+                std::fs::canonicalize(&d)
+                    .map(strip_verbatim_prefix)
+                    .unwrap_or(d)
+            })
             .collect();
         self
     }
@@ -609,8 +615,8 @@ mod tests {
             std::fs::create_dir_all(root.join(".git")).unwrap();
             std::fs::create_dir_all(&outside).unwrap();
             Self {
-                root: std::fs::canonicalize(root).unwrap(),
-                outside: std::fs::canonicalize(outside).unwrap(),
+                root: strip_verbatim_prefix(std::fs::canonicalize(root).unwrap()),
+                outside: strip_verbatim_prefix(std::fs::canonicalize(outside).unwrap()),
             }
         }
     }
@@ -726,6 +732,24 @@ mod tests {
         {
             std::os::unix::fs::symlink(&ws.outside, ws.root.join("escape")).unwrap();
             std::os::unix::fs::symlink(ws.root.join(".git"), ws.root.join("gitlink")).unwrap();
+        }
+        #[cfg(windows)]
+        {
+            let link_dir = |dst: &Path, src: &Path| {
+                let status = std::process::Command::new("cmd")
+                    .args(["/C", "mklink", "/J"])
+                    .arg(dst)
+                    .arg(src)
+                    .output()
+                    .expect("mklink junction");
+                assert!(
+                    status.status.success(),
+                    "mklink /J failed: {}",
+                    String::from_utf8_lossy(&status.stderr)
+                );
+            };
+            link_dir(&ws.root.join("escape"), &ws.outside);
+            link_dir(&ws.root.join("gitlink"), &ws.root.join(".git"));
         }
         let auto = Gate::new(Mode::AutoEdit, &ws.root);
         let out = auto.check(&facts(

@@ -67,6 +67,7 @@ fn agent(ws: &Ws, script: &str, mode: Mode, max_turns: u32) -> (Agent, Arc<Scrip
         gate: Arc::new(Gate::new(mode, &ws.0)),
         queues: Arc::new(Queues::default()),
         before_request: None,
+        on_message: None,
     };
     (a, provider)
 }

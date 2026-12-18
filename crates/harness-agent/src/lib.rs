@@ -8,6 +8,8 @@
 
 pub mod abort;
 pub mod agent;
+pub mod compaction;
+pub mod context;
 pub mod diff;
 pub mod error;
 pub mod glob;
@@ -15,6 +17,9 @@ pub mod model;
 pub mod permission;
 pub mod provider;
 pub mod redact;
+pub mod resources;
+pub mod runtime;
+pub mod session;
 pub mod settings;
 pub mod shell_risk;
 pub mod tools;

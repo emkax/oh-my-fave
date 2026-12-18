@@ -1,4 +1,5 @@
 pub mod read_model;
+pub mod theme;
 pub mod views;
 
 use std::fs;

@@ -1,0 +1,30 @@
+[package]
+name = "harness-agent"
+description = "OhMyFAVE native Rust coding agent: providers, tools, permission gate, agent loop, sessions, compaction, TUI and a Pi-compatible RPC mode"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "ohmyfave-agent"
+path = "src/bin/ohmyfave-agent.rs"
+
+[dependencies]
+base64 = "0.22"
+chrono.workspace = true
+clap.workspace = true
+crossterm.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+ratatui.workspace = true
+regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-std"] }
+unicode-width = "0.2"
+uuid.workspace = true
+
+[lints]
+workspace = true

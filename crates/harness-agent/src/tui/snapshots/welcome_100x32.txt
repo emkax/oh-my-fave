@@ -1,0 +1,32 @@
+ ◆ OhMyFAVE   ~/work/shop  ⎇ main                                                 ◈ back-end   ASK
+
+
+
+         ██████╗ ██╗  ██╗███╗   ███╗██╗   ██╗███████╗ █████╗ ██╗   ██╗███████╗
+        ██╔═══██╗██║  ██║████╗ ████║╚██╗ ██╔╝██╔════╝██╔══██╗██║   ██║██╔════╝
+        ██║   ██║███████║██╔████╔██║ ╚████╔╝ █████╗  ███████║██║   ██║█████╗
+        ██║   ██║██╔══██║██║╚██╔╝██║  ╚██╔╝  ██╔══╝  ██╔══██║╚██╗ ██╔╝██╔══╝
+        ╚██████╔╝██║  ██║██║ ╚═╝ ██║   ██║   ██║     ██║  ██║ ╚████╔╝ ███████╗
+         ╚═════╝ ╚═╝  ╚═╝╚═╝     ╚═╝   ╚═╝   ╚═╝     ╚═╝  ╚═╝  ╚═══╝  ╚══════╝
+
+        Native Rust coding agent · policy-gated tools · Pi-compatible RPC
+
+        model    Claude Sonnet 4.5  anthropic/claude-sonnet-4-5  ✻ thinking medium
+        mode     ask — asks before every file change and every command that is not read-only
+        role     back-end
+        folder   ~/work/shop  ⎇ main
+        context  1 context file · 2 skills · 1 template
+        session  saved as you go · resume with --continue
+
+        ❯ Describe a change, a bug, or a question about this code.
+          /help commands · Shift+Tab mode · Ctrl+L model · Ctrl+T thinking · Esc stop
+
+
+
+
+
+
+╭ ❯ ───────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Ask OhMyFAVE to build, fix or explain something…                                                 │
+╰───────────────────────────────────────────────────────────────────────── Enter send · / commands ╯
+ ● Ready                                     claude-sonnet-4-5 ✻ medium  ━━━━━━━━ 0%  ↑0 ↓0  $0.000

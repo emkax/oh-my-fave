@@ -11,6 +11,7 @@ members = [
     "crates/harness-github",
     "crates/harness-workflow",
     "crates/harness-cli",
+    "crates/harness-agent",
 ]
 
 [workspace.package]

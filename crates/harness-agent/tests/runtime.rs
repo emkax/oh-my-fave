@@ -308,3 +308,37 @@ async fn manual_compact_and_no_session_mode() {
         "--no-session writes nothing"
     );
 }
+
+#[tokio::test]
+async fn workflow_bridge_commands_and_custom_role_toml() {
+    let env = Env::new("wf-role");
+    let custom_role_dir = env.cwd.join(".ohmyfave/roles");
+    std::fs::create_dir_all(&custom_role_dir).unwrap();
+    std::fs::write(
+        custom_role_dir.join("custom-ops.toml"),
+        "role = \"custom-ops\"\ndescription = \"Custom ops role\"\nallowed_write_globs = [\"deploy/**\"]\nallowed_command_profiles = [\"ops-check\"]\n",
+    )
+    .unwrap();
+
+    let (opts, _) = env.opts(&json!(["ok"]));
+    let mut rt = Runtime::new(opts).unwrap();
+    let cmds = rt.commands();
+    assert!(
+        cmds.iter()
+            .any(|c| c.name == "workflows" && c.source == "workflow")
+    );
+    assert!(
+        cmds.iter()
+            .any(|c| c.name == "plan" && c.source == "workflow")
+    );
+    assert!(rt.is_builtin_command("/workflows"));
+    assert!(rt.is_builtin_command("/plan goal"));
+
+    rt.run_command("/role custom-ops", &AbortSignal::new())
+        .await
+        .unwrap();
+    let role = rt.gate.role.as_ref().expect("custom role loaded");
+    assert_eq!(role.name, "custom-ops");
+    assert_eq!(role.write_globs, vec!["deploy/**".to_string()]);
+    assert!(role.can_execute);
+}

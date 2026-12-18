@@ -189,10 +189,18 @@ pub fn expand_template(body: &str, args: &str) -> String {
 }
 
 pub fn resource_dirs(agent_dir: &Path, cwd: &Path, kind: &str) -> Vec<PathBuf> {
-    vec![
-        agent_dir.join(kind),
-        crate::settings::project_dir(cwd).join(kind),
-    ]
+    if kind == "skills" {
+        vec![
+            agent_dir.join(kind),
+            cwd.join("skills"),
+            crate::settings::project_dir(cwd).join(kind),
+        ]
+    } else {
+        vec![
+            agent_dir.join(kind),
+            crate::settings::project_dir(cwd).join(kind),
+        ]
+    }
 }
 
 #[cfg(test)]
@@ -256,6 +264,34 @@ mod tests {
             expand_template("Explain this code.", "main.rs"),
             "Explain this code.\n\nmain.rs"
         );
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn resource_dirs_loads_repo_skills_with_project_override() {
+        let base = std::env::temp_dir().join(format!(
+            "ohmyfave-res-dirs-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let global = base.join("global");
+        let cwd = base.join("workspace");
+        let write = |path: PathBuf, body: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, body).unwrap();
+        };
+        write(
+            cwd.join("skills/alpha/SKILL.md"),
+            "---\nname: alpha\ndescription: Repo skill\n---\nbody",
+        );
+        write(
+            cwd.join(".ohmyfave/skills/alpha-override/SKILL.md"),
+            "---\nname: alpha\ndescription: Project override\n---\nbody",
+        );
+        let dirs = resource_dirs(&global, &cwd, "skills");
+        let loaded = load_skills(&dirs);
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].name, "alpha");
+        assert_eq!(loaded[0].description, "Project override");
         let _ = std::fs::remove_dir_all(base);
     }
 }

@@ -68,10 +68,64 @@ pub struct RuntimeOptions {
 pub struct CommandInfo {
     pub name: String,
     pub description: String,
-    /// builtin | prompt | skill
+    /// builtin | prompt | skill | workflow
     pub source: &'static str,
     pub path: Option<PathBuf>,
 }
+
+/// Bundled OhMyFAVE engineering workflows & control commands forwarded to `ohmyfave workflows`.
+/// None start with `co` or `he` so built-in `/co*` and `/he*` autocomplete prefixes stay unchanged.
+pub const WORKFLOW_BRIDGE_COMMANDS: &[(&str, &str)] = &[
+    (
+        "workflows",
+        "List bundled engineering workflows (via ohmyfave CLI)",
+    ),
+    (
+        "workflow-status",
+        "Inspect latest or specific workflow run status",
+    ),
+    (
+        "workflow-approve",
+        "Approve a paused workflow run: /workflow-approve <run-id>",
+    ),
+    (
+        "workflow-resume",
+        "Resume a paused workflow run: /workflow-resume <run-id>",
+    ),
+    (
+        "workflow-cancel",
+        "Cancel a workflow run: /workflow-cancel <run-id> [reason]",
+    ),
+    ("onboard", "Workflow: inspect repository & architecture"),
+    (
+        "plan",
+        "Workflow: generate PM requirements, contracts, and DAG",
+    ),
+    (
+        "feature",
+        "Workflow: structured feature implementation pipeline",
+    ),
+    (
+        "implement",
+        "Workflow: implement an approved feature or ticket",
+    ),
+    ("debug", "Workflow: structured root-cause investigation"),
+    ("fix", "Workflow alias for /debug"),
+    ("test", "Workflow: run & verify repository test suite"),
+    ("review", "Workflow: read-only multi-aspect code review"),
+    ("review-loop", "Workflow: bounded review/repair loop"),
+    ("optimize", "Workflow: benchmark & optimize hot paths"),
+    ("refactor", "Workflow: safe structural refactoring"),
+    ("audit", "Workflow: read-only security & dependency audit"),
+    ("design", "Workflow: architecture & interface design"),
+    (
+        "sync-project",
+        "Workflow: reconcile GitHub Issues / Project v2",
+    ),
+    ("release", "Workflow: pre-release verification & packaging"),
+    ("ship", "Workflow alias for /release"),
+    ("document", "Workflow: generate/update documentation"),
+];
 
 pub const BUILTIN_COMMANDS: &[(&str, &str)] = &[
     ("help", "Show commands and keys"),
@@ -196,7 +250,7 @@ impl Runtime {
         }
         let role = match opts.role.as_deref() {
             None | Some("") | Some("none") => None,
-            Some(r) => Some(RoleProfile::builtin(r).ok_or_else(|| {
+            Some(r) => Some(RoleProfile::load(r, &cwd).ok_or_else(|| {
                 AgentError::Config(format!(
                     "unknown role '{r}' ({})",
                     RoleProfile::BUILTIN_NAMES.join(", ")
@@ -486,6 +540,7 @@ impl Runtime {
         };
         let name = rest.split_whitespace().next().unwrap_or("");
         BUILTIN_COMMANDS.iter().any(|(n, _)| *n == name)
+            || WORKFLOW_BRIDGE_COMMANDS.iter().any(|(n, _)| *n == name)
     }
 
     pub fn commands(&self) -> Vec<CommandInfo> {
@@ -509,6 +564,12 @@ impl Runtime {
             description: s.description.clone(),
             source: "skill",
             path: Some(s.path.clone()),
+        }));
+        out.extend(WORKFLOW_BRIDGE_COMMANDS.iter().map(|(n, d)| CommandInfo {
+            name: (*n).into(),
+            description: (*d).into(),
+            source: "workflow",
+            path: None,
         }));
         out
     }
@@ -750,7 +811,7 @@ impl Runtime {
                     None
                 } else {
                     Some(
-                        RoleProfile::builtin(args)
+                        RoleProfile::load(args, &self.cwd)
                             .ok_or_else(|| AgentError::Invalid(format!("unknown role '{args}'")))?,
                     )
                 };
@@ -994,6 +1055,11 @@ impl Runtime {
             ),
             "clear" => Ok(CommandResult::Clear),
             "quit" | "exit" => Ok(CommandResult::Quit),
+            other if WORKFLOW_BRIDGE_COMMANDS.iter().any(|(n, _)| *n == other) => {
+                let role_name = self.gate.role.as_ref().map(|r| r.name.as_str());
+                let out = run_workflow_bridge(other, args, &self.cwd, role_name).await?;
+                info(out)
+            }
             other => Err(AgentError::Invalid(format!(
                 "unknown command /{other}; try /help"
             ))),
@@ -1058,4 +1124,146 @@ fn default_model(registry: &ModelRegistry, agent_dir: &Path) -> ModelInfo {
     registry
         .find("scripted/scripted")
         .expect("scripted model is built in")
+}
+
+fn find_ohmyfave_bin() -> Option<PathBuf> {
+    if let Ok(explicit) = std::env::var("OHMYFAVE_BIN")
+        && !explicit.trim().is_empty()
+    {
+        let p = PathBuf::from(explicit.trim());
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let bin_name = if cfg!(windows) {
+        "ohmyfave.exe"
+    } else {
+        "ohmyfave"
+    };
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let sibling = dir.join(bin_name);
+        if sibling.is_file() {
+            return Some(sibling);
+        }
+    }
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join(bin_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+async fn run_workflow_bridge(
+    name: &str,
+    args: &str,
+    cwd: &Path,
+    role: Option<&str>,
+) -> Result<String> {
+    let bin = find_ohmyfave_bin().ok_or_else(|| {
+        AgentError::Invalid(
+            "ohmyfave CLI not found next to ohmyfave-agent, in OHMYFAVE_BIN, or on PATH".into(),
+        )
+    })?;
+    let cwd_str = cwd.to_string_lossy().into_owned();
+    let mut cli_args: Vec<String> = vec!["workflows".into()];
+    match name {
+        "workflows" => {
+            cli_args.push("list".into());
+            if let Some(r) = role {
+                cli_args.push("--role".into());
+                cli_args.push(r.into());
+            }
+        }
+        "workflow-status" => {
+            cli_args.push("status".into());
+            if !args.is_empty() {
+                cli_args.push(args.into());
+            }
+            cli_args.push("--dir".into());
+            cli_args.push(cwd_str);
+        }
+        "workflow-approve" => {
+            if args.is_empty() {
+                return Err(AgentError::Invalid(
+                    "usage: /workflow-approve <run-id>".into(),
+                ));
+            }
+            cli_args.push("approve".into());
+            cli_args.push(args.into());
+            if let Some(r) = role {
+                cli_args.push("--role".into());
+                cli_args.push(r.into());
+            }
+            cli_args.push("--dir".into());
+            cli_args.push(cwd_str);
+        }
+        "workflow-resume" => {
+            if args.is_empty() {
+                return Err(AgentError::Invalid(
+                    "usage: /workflow-resume <run-id>".into(),
+                ));
+            }
+            cli_args.push("resume".into());
+            cli_args.push(args.into());
+            if let Some(r) = role {
+                cli_args.push("--role".into());
+                cli_args.push(r.into());
+            }
+            cli_args.push("--dir".into());
+            cli_args.push(cwd_str);
+        }
+        "workflow-cancel" => {
+            let mut parts = args.splitn(2, char::is_whitespace);
+            let run_id = parts.next().unwrap_or("").trim();
+            if run_id.is_empty() {
+                return Err(AgentError::Invalid(
+                    "usage: /workflow-cancel <run-id> [reason]".into(),
+                ));
+            }
+            cli_args.push("cancel".into());
+            cli_args.push(run_id.into());
+            if let Some(reason) = parts.next().map(str::trim).filter(|s| !s.is_empty()) {
+                cli_args.push("--reason".into());
+                cli_args.push(reason.into());
+            }
+            cli_args.push("--dir".into());
+            cli_args.push(cwd_str);
+        }
+        wf_cmd => {
+            cli_args.push("run".into());
+            cli_args.push(wf_cmd.into());
+            for tok in args.split_whitespace() {
+                cli_args.push(tok.into());
+            }
+            if let Some(r) = role {
+                cli_args.push("--role".into());
+                cli_args.push(r.into());
+            }
+            cli_args.push("--dir".into());
+            cli_args.push(cwd_str);
+        }
+    }
+
+    let out = tokio::process::Command::new(&bin)
+        .args(&cli_args)
+        .current_dir(cwd)
+        .output()
+        .await
+        .map_err(|e| AgentError::Invalid(format!("failed to invoke {}: {e}", bin.display())))?;
+    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    if !out.status.success() {
+        let msg = if !stderr.is_empty() { stderr } else { stdout };
+        return Err(AgentError::Invalid(format!(
+            "workflow command failed ({}): {msg}",
+            out.status
+        )));
+    }
+    Ok(if stdout.is_empty() { stderr } else { stdout })
 }

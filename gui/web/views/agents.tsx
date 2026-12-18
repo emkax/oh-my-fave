@@ -72,7 +72,7 @@ function SessionView({ term, piReady }: { term: TerminalInfo; piReady: boolean |
           <Icon name={term.exited ? 'close' : 'debug-stop'} /> {term.exited ? 'Close' : 'Stop'}
         </button>
       </div>
-      {term.kind === 'agent' && piReady === false ? (
+      {term.kind === 'agent' && piReady === false && !(status.value?.settings.agentBackend !== 'pi' && Boolean(status.value?.nativeAgentFound)) ? (
         <div class="editor-banner warn">
           <Icon name="warning" />
           <span>
@@ -85,7 +85,10 @@ function SessionView({ term, piReady }: { term: TerminalInfo; piReady: boolean |
       </div>
       <div class="session-foot">
         <span>
-          <kbd>Enter</kbd> open guarded Pi
+          <kbd>Enter</kbd>{' '}
+          {status.value?.settings.agentBackend !== 'pi' && status.value?.nativeAgentFound
+            ? 'send prompt'
+            : 'open guarded Pi'}
         </span>
         <span>
           <kbd>/quit</kbd> back to the launcher
@@ -94,8 +97,18 @@ function SessionView({ term, piReady }: { term: TerminalInfo; piReady: boolean |
           <kbd>Ctrl+Shift+C</kbd> copy
         </span>
         <span class="grow" />
-        <span class="muted ellipsis" title="Pi runs with --no-builtin-tools --no-extensions --no-skills --offline behind a per-session gateway.">
-          <Icon name="shield" /> Pi runs with --no-builtin-tools --no-extensions --no-skills --offline behind a per-session gateway
+        <span
+          class="muted ellipsis"
+          title={
+            status.value?.settings.agentBackend !== 'pi' && status.value?.nativeAgentFound
+              ? 'Native Rust agent (ohmyfave-agent) enforces role globs and command policies locally.'
+              : 'Pi runs with --no-builtin-tools --no-extensions --no-skills --offline behind a per-session gateway.'
+          }
+        >
+          <Icon name="shield" />{' '}
+          {status.value?.settings.agentBackend !== 'pi' && status.value?.nativeAgentFound
+            ? 'Native Rust agent (ohmyfave-agent) enforces role globs and command policies locally'
+            : 'Pi runs with --no-builtin-tools --no-extensions --no-skills --offline behind a per-session gateway'}
         </span>
       </div>
     </div>

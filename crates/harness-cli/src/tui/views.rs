@@ -603,9 +603,14 @@ fn draw_launcher_tab(frame: &mut Frame<'_>, area: Rect, state: &TuiState, densit
         "Workflows: DISABLED (--workflows-mode disabled); core role guardrails active.".to_string()
     } else {
         format!(
-            "Engineering Workflows: {} bundled ({} active/recent runs) — press [/] to filter/run or [Enter] for Pi",
+            "Engineering Workflows: {} bundled ({} active/recent runs) — press [/] to filter/run or [Enter] for {}",
             state.workflow_catalog.entries().len(),
-            state.workflow_runs.len()
+            state.workflow_runs.len(),
+            if state.agent_backend == "native" {
+                "Agent"
+            } else {
+                "Pi"
+            }
         )
     };
 

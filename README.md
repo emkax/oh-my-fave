@@ -112,7 +112,7 @@ ohmyfave report <RUN_ID> --format md
 
 ## Dual Agent Backends, Desktop GUI, & Low-TBW Development
 
-- **Agent Backends (`pi` vs `native`):** Choose between guarded upstream Pi `0.85.1` (`--agent-backend pi`, default) and the standalone Rust agent runtime (`--agent-backend native` / `ohmyfave-agent`, [ADR-0006](docs/adr/0006-native-rust-agent.md)). Toggle at runtime inside the TUI with `b`, set `OHMYFAVE_AGENT_BACKEND=native`, pass `ohmyfave launch --role <role> --backend native`, or switch in GUI Settings (`Ctrl+,`).
+- **Agent Backends (`native` vs `pi`):** Defaults to the standalone Rust agent runtime (`--agent-backend native` / `ohmyfave-agent`, [ADR-0006](docs/adr/0006-native-rust-agent.md)), with guarded upstream Pi `0.85.1` available via `--agent-backend pi` or `OHMYFAVE_AGENT_BACKEND=pi`. Toggle at runtime inside the TUI with `b`, pass `ohmyfave launch --role <role> --backend native|pi`, or switch in GUI Settings (`Ctrl+,`).
 - **Desktop & Web GUI (`gui/`):** Implemented per [ADR-0005](docs/adr/0005-desktop-gui.md) with strict loopback binding, per-session Bearer tokens, zero `unsafe-inline` scripts, and a sandboxed Electron shell (`gui/desktop/main.ts`, `gui/desktop/preload.ts`). From `gui/`, run `npm run check`, `npm run e2e`, `npm run start`, or `npm run electron`.
 - **Windows & Linux Parity:** Both OS targets are supported first-class without removing POSIX isolation or shell behavior (`.\scripts\setup-pi.ps1` and `./scripts/setup-pi.sh`).
 - **Low-TBW / Low-Disk Builds:** On Windows PowerShell, source `. .\scripts\low-disk-cargo-env.ps1` (`CARGO_INCREMENTAL=0`, debuginfo `0`) before building or testing `-p harness-agent` / `-p harness-cli`; on Linux tmpfs setups, source `./scripts/ram-cargo-env.sh`.

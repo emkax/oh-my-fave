@@ -290,8 +290,19 @@ impl Queues {
 
 /// Called before each model request with the current messages; may
 /// replace them (compaction). Returns `None` to leave them unchanged.
-pub type ContextHook =
-    Arc<dyn Fn(&[Message], &ModelInfo) -> Option<CompactionOutcome> + Send + Sync>;
+pub type ContextHook = Arc<
+    dyn for<'a> Fn(
+            &'a [Message],
+            &'a ModelInfo,
+            &'a AbortSignal,
+        ) -> crate::provider::BoxFuture<'a, Option<CompactionOutcome>>
+        + Send
+        + Sync,
+>;
+
+/// Called with every message as soon as it is final, in order, so a
+/// session file can record the run as it happens.
+pub type MessageSink = Arc<dyn Fn(&Message) + Send + Sync>;
 
 #[derive(Debug, Clone)]
 pub struct CompactionOutcome {
@@ -321,6 +332,8 @@ pub struct Agent {
     pub queues: Arc<Queues>,
     /// Hook that may compact the context before a model call.
     pub before_request: Option<ContextHook>,
+    /// Receives every message added during a run (for session persistence).
+    pub on_message: Option<MessageSink>,
 }
 
 pub struct RunHandles<'a> {
@@ -355,6 +368,13 @@ fn tool_error(call: &ToolCall, text: impl Into<String>) -> ToolResultMessage {
 }
 
 impl Agent {
+    fn record(&self, list: &mut Vec<Message>, m: Message) {
+        if let Some(sink) = &self.on_message {
+            sink(&m);
+        }
+        list.push(m);
+    }
+
     pub fn tool_specs(&self) -> Vec<ToolSpec> {
         self.tools.iter().map(|t| spec(t.as_ref())).collect()
     }
@@ -393,7 +413,7 @@ impl Agent {
             message: first.clone(),
         });
         messages.push(first.clone());
-        new_messages.push(first);
+        self.record(&mut new_messages, first);
 
         'outer: loop {
             loop {
@@ -412,7 +432,7 @@ impl Agent {
                     break 'outer;
                 }
                 if let Some(hook) = &self.before_request
-                    && let Some(outcome) = hook(&messages, &self.config.model)
+                    && let Some(outcome) = hook(&messages, &self.config.model, h.abort).await
                 {
                     emit(AgentEvent::AutoCompactionStart {
                         reason: "threshold".into(),
@@ -442,7 +462,7 @@ impl Agent {
                             message: failed.clone(),
                             tool_results: Vec::new(),
                         });
-                        new_messages.push(Message::Assistant(failed));
+                        self.record(&mut new_messages, Message::Assistant(failed));
                         break 'outer;
                     }
                 };
@@ -452,7 +472,7 @@ impl Agent {
                     message: am.clone(),
                 });
                 messages.push(am.clone());
-                new_messages.push(am);
+                self.record(&mut new_messages, am);
 
                 if assistant.stop_reason == StopReason::Aborted {
                     emit(AgentEvent::TurnEnd {
@@ -470,7 +490,7 @@ impl Agent {
                 for r in &results {
                     let m = Message::ToolResult(r.clone());
                     messages.push(m.clone());
-                    new_messages.push(m);
+                    self.record(&mut new_messages, m);
                 }
                 emit(AgentEvent::TurnEnd {
                     message: assistant.clone(),
@@ -493,7 +513,7 @@ impl Agent {
                     emit(AgentEvent::MessageStart { message: m.clone() });
                     emit(AgentEvent::MessageEnd { message: m.clone() });
                     messages.push(m.clone());
-                    new_messages.push(m);
+                    self.record(&mut new_messages, m);
                 }
                 let more = !calls.is_empty() || !steering.is_empty();
                 if !more {
@@ -522,7 +542,7 @@ impl Agent {
                 emit(AgentEvent::MessageStart { message: m.clone() });
                 emit(AgentEvent::MessageEnd { message: m.clone() });
                 messages.push(m.clone());
-                new_messages.push(m);
+                self.record(&mut new_messages, m);
             }
         }
         let aborted = h.abort.is_aborted();

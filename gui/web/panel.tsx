@@ -1,7 +1,7 @@
 // Bottom panel: Terminal, Output (every ohmyfave command the GUI ran) and
 // Problems (workflow runs and role runs that need attention).
 
-import type { JSX } from 'preact';
+import type { CSSProperties, JSX } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { socket, type TerminalInfo } from './socket.ts';
 import {
@@ -13,10 +13,11 @@ import {
   ROLE_INFO,
   selectedRole,
   showManager,
+  terminalFontSize,
   type PanelTab,
 } from './state.ts';
-import { TerminalView } from './terminal.tsx';
-import { copyText, Icon, timeAgo, useApi } from './ui.tsx';
+import { clearTerminal, copyTerminal, FONT_MAX, FONT_MIN, focusTerminal, TerminalView, terminalMeta, zoomTerminals } from './terminal.tsx';
+import { copyText, Icon, RoleChip, timeAgo, useApi } from './ui.tsx';
 
 export function useTerminals(): TerminalInfo[] {
   const [list, setList] = useState<TerminalInfo[]>(socket.terminals);
@@ -35,8 +36,144 @@ export async function newTerminal(kind: TerminalInfo['kind'], role?: string): Pr
   }
 }
 
-function terminalIcon(t: TerminalInfo): string {
+export function terminalIcon(t: TerminalInfo): string {
   return t.kind === 'shell' ? 'terminal' : t.kind === 'agent' ? 'hubot' : 'dashboard';
+}
+
+/** Short tab label: the role for agents, the shell name for shells. */
+export function terminalLabel(t: TerminalInfo): string {
+  if (t.kind === 'agent') return `${ROLE_INFO[t.role ?? '']?.label ?? t.role ?? 'Agent'} agent`;
+  if (t.kind === 'tui') return 'OhMyFAVE TUI';
+  return t.title;
+}
+
+export function roleColor(t: TerminalInfo): string {
+  return (t.role && ROLE_INFO[t.role]?.color) || (t.kind === 'shell' ? '#8b93b8' : '#7aa2f7');
+}
+
+type TermStatus = 'live' | 'activity' | 'done' | 'failed';
+
+function termStatus(t: TerminalInfo, unread: boolean): TermStatus {
+  if (t.exited) return t.exitCode === 0 ? 'done' : 'failed';
+  return unread ? 'activity' : 'live';
+}
+
+const STATUS_TEXT: Record<TermStatus, string> = {
+  live: 'Running',
+  activity: 'New output',
+  done: 'Exited',
+  failed: 'Failed',
+};
+
+function StatusDot({ t }: { t: TerminalInfo }): JSX.Element {
+  const st = termStatus(t, terminalMeta.value[t.id]?.unread ?? false);
+  const label = t.exited ? `${STATUS_TEXT[st]} (exit ${t.exitCode})` : STATUS_TEXT[st];
+  return <span class={`term-dot ${st}`} role="img" aria-label={label} title={label} />;
+}
+
+/** One terminal tab: status dot, kind icon, label, role badge, close. */
+export function TermTab({ t, active, onSelect, pill }: { t: TerminalInfo; active: boolean; onSelect: () => void; pill?: boolean }): JSX.Element {
+  const info = t.role ? ROLE_INFO[t.role] : undefined;
+  return (
+    <div
+      role="tab"
+      tabIndex={0}
+      aria-selected={active}
+      class={`term-tab ${active ? 'on' : ''} ${pill ? 'pill' : ''}`}
+      style={{ '--role': roleColor(t) } as CSSProperties}
+      onClick={onSelect}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onSelect();
+        }
+      }}
+      title={`${t.command}\n${t.cwd}`}
+    >
+      <StatusDot t={t} />
+      <Icon name={terminalIcon(t)} />
+      <span class="ellipsis">{terminalLabel(t)}</span>
+      {info ? <span class="term-role">{info.short}</span> : null}
+      <button
+        class="icon-btn term-close"
+        aria-label={t.exited ? `Close ${terminalLabel(t)}` : `Kill ${terminalLabel(t)}`}
+        title={t.exited ? 'Close' : 'Kill terminal'}
+        onClick={(e) => {
+          e.stopPropagation();
+          socket.kill(t.id);
+        }}
+      >
+        <Icon name="close" />
+      </button>
+    </div>
+  );
+}
+
+/** Size, status and the font / clear / copy actions for one terminal. */
+export function TerminalTools({ t }: { t: TerminalInfo }): JSX.Element {
+  const meta = terminalMeta.value[t.id];
+  const size = terminalFontSize.value;
+  return (
+    <>
+      {meta?.cols ? (
+        <span class="term-size" title="Columns × rows">
+          {meta.cols}×{meta.rows}
+        </span>
+      ) : null}
+      <span class="term-font" role="group" aria-label="Terminal font size">
+        <button class="icon-btn" title="Smaller text" aria-label="Smaller text" disabled={size <= FONT_MIN} onClick={() => zoomTerminals(-1)}>
+          <Icon name="zoom-out" />
+        </button>
+        <button class="term-font-size" title="Reset text size" aria-label={`Text size ${size}, reset`} onClick={() => zoomTerminals('reset')}>
+          {size}px
+        </button>
+        <button class="icon-btn" title="Larger text" aria-label="Larger text" disabled={size >= FONT_MAX} onClick={() => zoomTerminals(1)}>
+          <Icon name="zoom-in" />
+        </button>
+      </span>
+      <button class="icon-btn" title="Copy selection, or all output (Ctrl+Shift+C copies a selection)" aria-label="Copy terminal output" onClick={() => copyTerminal(t.id)}>
+        <Icon name="copy" />
+      </button>
+      <button
+        class="icon-btn"
+        title="Clear scrollback"
+        aria-label="Clear terminal"
+        onClick={() => {
+          clearTerminal(t.id);
+          focusTerminal(t.id);
+        }}
+      >
+        <Icon name="clear-all" />
+      </button>
+    </>
+  );
+}
+
+function TerminalBar({ t }: { t: TerminalInfo }): JSX.Element {
+  const meta = terminalMeta.value[t.id];
+  const st = termStatus(t, false);
+  return (
+    <div class="term-bar" style={{ '--role': roleColor(t) } as CSSProperties}>
+      {t.role ? <RoleChip role={t.role} /> : <Icon name={terminalIcon(t)} class="term-bar-icon" />}
+      <code class="term-cmd ellipsis" title={t.command}>
+        {meta?.title ?? t.command}
+      </code>
+      <span class="term-cwd ellipsis" title={t.cwd}>
+        <Icon name="folder" /> {shortCwd(t.cwd)}
+      </span>
+      <span class="grow" />
+      <span class={`term-state ${st}`}>
+        <span class={`term-dot ${st}`} aria-hidden="true" />
+        {t.exited ? `Exited ${t.exitCode}` : 'Running'}
+      </span>
+      <TerminalTools t={t} />
+    </div>
+  );
+}
+
+function shortCwd(cwd: string): string {
+  const parts = cwd.split('/').filter(Boolean);
+  return parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : cwd;
 }
 
 function TerminalPanel({ visible }: { visible: boolean }): JSX.Element {
@@ -47,34 +184,17 @@ function TerminalPanel({ visible }: { visible: boolean }): JSX.Element {
   }, [visible, list.length === 0]);
   return (
     <div class="terminal-panel">
+      {list.length ? (
+        <div class="term-tabs" role="tablist" aria-label="Terminals">
+          {list.map((t) => (
+            <TermTab key={t.id} t={t} active={t.id === active?.id} onSelect={() => (activeTerminal.value = t.id)} />
+          ))}
+        </div>
+      ) : null}
+      {active ? <TerminalBar t={active} /> : null}
       <div class="terminal-views">
         {list.map((t) => (
           <TerminalView key={t.id} id={t.id} visible={visible && t.id === active?.id} />
-        ))}
-      </div>
-      <div class="terminal-list">
-        {list.map((t) => (
-          <div
-            key={t.id}
-            class={`terminal-item ${t.id === active?.id ? 'active' : ''}`}
-            onClick={() => (activeTerminal.value = t.id)}
-            title={`${t.command}\n${t.cwd}`}
-          >
-            <Icon name={terminalIcon(t)} />
-            <span class="ellipsis grow">{t.title}</span>
-            {t.exited ? <span class="muted small">exit {t.exitCode}</span> : null}
-            <button
-              class="icon-btn"
-              aria-label={`Kill ${t.title}`}
-              title="Kill terminal"
-              onClick={(e) => {
-                e.stopPropagation();
-                socket.kill(t.id);
-              }}
-            >
-              <Icon name="trash" />
-            </button>
-          </div>
         ))}
       </div>
     </div>

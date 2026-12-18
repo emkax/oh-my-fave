@@ -5,7 +5,7 @@
 import type { CSSProperties, JSX } from 'preact';
 import { startRoleRun, type PlanSummary } from '../actions.ts';
 import type { WorkflowDef, WorkflowRun } from '../agent.tsx';
-import { useTerminals } from '../panel.tsx';
+import { roleColor, TerminalTools, terminalIcon, terminalLabel, TermTab, useTerminals } from '../panel.tsx';
 import { socket, type TerminalInfo } from '../socket.ts';
 import {
   activeTerminal,
@@ -19,7 +19,7 @@ import {
   surface,
   workflowsTab,
 } from '../state.ts';
-import { TerminalView } from '../terminal.tsx';
+import { TerminalView, terminalMeta } from '../terminal.tsx';
 import { Empty, Icon, StateBadge, timeAgo, useApi } from '../ui.tsx';
 import { ViewHeader } from './common.tsx';
 
@@ -50,31 +50,53 @@ async function launch(kind: 'agent' | 'tui', role?: string): Promise<void> {
 
 function SessionView({ term, piReady }: { term: TerminalInfo; piReady: boolean | undefined }): JSX.Element {
   const role = term.role ? ROLE_INFO[term.role] : undefined;
+  const meta = terminalMeta.value[term.id];
   return (
-    <div class="session">
-      <div class="session-head" style={{ '--role': role?.color ?? '#7aa2f7' } as CSSProperties}>
-        <Icon name={term.kind === 'agent' ? 'hubot' : 'dashboard'} />
-        <strong>{term.title}</strong>
-        <code class="muted small ellipsis">{term.command}</code>
+    <div class="session" style={{ '--role': roleColor(term) } as CSSProperties}>
+      <div class="session-head">
+        {role ? <span class="role-dot">{role.short}</span> : <Icon name={terminalIcon(term)} />}
+        <div class="session-title">
+          <strong>{terminalLabel(term)}</strong>
+          <code class="muted small ellipsis" title={term.command}>
+            {meta?.title ?? term.command}
+          </code>
+        </div>
         <span class="grow" />
         {term.exited ? <StateBadge state={term.exitCode === 0 ? 'completed' : 'failed'} label={`Exited ${term.exitCode}`} /> : <StateBadge state="running" label="Live" />}
+        <TerminalTools t={term} />
+        <span class="session-sep" />
         <button class="btn small" onClick={() => (surface.value = 'editor')} title="Continue in the Editor terminal panel">
           <Icon name="code" /> Editor
         </button>
-        <button class="btn small" onClick={() => socket.kill(term.id)}>
-          <Icon name="debug-stop" /> {term.exited ? 'Close' : 'Stop'}
+        <button class={`btn small ${term.exited ? '' : 'danger'}`} onClick={() => socket.kill(term.id)}>
+          <Icon name={term.exited ? 'close' : 'debug-stop'} /> {term.exited ? 'Close' : 'Stop'}
         </button>
       </div>
       {term.kind === 'agent' && piReady === false ? (
         <div class="editor-banner warn">
-          <Icon name="warning" /> Pi 0.85.1 is not installed, so the launcher cannot start an interactive agent. Run <code>./scripts/setup-pi.sh</code>, then launch again. Press <kbd>o</kbd> in the launcher to preview the guarded session offline.
+          <Icon name="warning" />
+          <span>
+            Pi 0.85.1 is not installed, so the launcher cannot start an interactive agent. Run <code>./scripts/setup-pi.sh</code>, then launch again. Press <kbd>o</kbd> in the launcher to preview the guarded session offline.
+          </span>
         </div>
       ) : null}
       <div class="session-body">
         <TerminalView id={term.id} visible />
       </div>
-      <div class="muted small session-foot">
-        Keyboard goes to the session. In the launcher, Enter opens guarded interactive Pi; /quit in Pi returns here. Pi runs with --no-builtin-tools --no-extensions --no-skills --offline behind a per-session gateway.
+      <div class="session-foot">
+        <span>
+          <kbd>Enter</kbd> open guarded Pi
+        </span>
+        <span>
+          <kbd>/quit</kbd> back to the launcher
+        </span>
+        <span>
+          <kbd>Ctrl+Shift+C</kbd> copy
+        </span>
+        <span class="grow" />
+        <span class="muted ellipsis" title="Pi runs with --no-builtin-tools --no-extensions --no-skills --offline behind a per-session gateway.">
+          <Icon name="shield" /> Pi runs with --no-builtin-tools --no-extensions --no-skills --offline behind a per-session gateway
+        </span>
       </div>
     </div>
   );
@@ -184,12 +206,9 @@ export function AgentsView(): JSX.Element {
             Live sessions <span class="count">{sessions.length}</span>
           </div>
           {sessions.length ? (
-            <div class="session-tabs">
+            <div class="session-tabs" role="tablist" aria-label="Live sessions">
               {sessions.map((s) => (
-                <button key={s.id} class={`session-tab ${current?.id === s.id ? 'on' : ''}`} onClick={() => (activeTerminal.value = s.id)} style={{ '--role': s.role ? ROLE_INFO[s.role]?.color : '#7aa2f7' } as CSSProperties}>
-                  <Icon name={s.kind === 'agent' ? 'hubot' : 'dashboard'} /> {s.title}
-                  {s.exited ? <span class="muted"> (exited)</span> : null}
-                </button>
+                <TermTab key={s.id} t={s} pill active={current?.id === s.id} onSelect={() => (activeTerminal.value = s.id)} />
               ))}
             </div>
           ) : null}

@@ -2,7 +2,7 @@
 // workspace with the real ohmyfave binary, loads the UI in Chromium,
 // runs steps from a script file and saves PNG screenshots.
 //   xvfb-run -a electron --no-sandbox e2e/shoot.cjs <steps.json> <outDir>
-// Each step: {"js": "...", "wait": ms, "shot": "name", "expect": "js returning truthy"}
+// Each step: {"js": "...", "type": "text", "keys": ["Return"], "wait": ms, "shot": "name", "expect": "js returning truthy"}
 const { app, BrowserWindow } = require('electron');
 const { readFileSync, mkdirSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
@@ -50,6 +50,14 @@ app.whenReady().then(async () => {
         } catch (e) {
           logs.push(`step js error (${step.shot || step.js.slice(0, 40)}): ${e.message}`);
         }
+      }
+      // "type" inserts text into the focused element (a terminal, for example);
+      // "keys" presses named keys in order, e.g. ["Return"] or ["Tab", "Down"].
+      if (step.type) await win.webContents.insertText(step.type);
+      for (const key of step.keys || []) {
+        win.webContents.sendInputEvent({ type: 'keyDown', keyCode: key });
+        win.webContents.sendInputEvent({ type: 'keyUp', keyCode: key });
+        await sleep(60);
       }
       if (step.wait) await sleep(step.wait);
       if (step.expect) {

@@ -37,6 +37,16 @@ pub enum Mode {
 }
 
 impl Mode {
+    /// 0 = most restrictive (plan) .. 3 = least restrictive (yolo).
+    pub fn permissiveness(self) -> u8 {
+        match self {
+            Mode::Plan => 0,
+            Mode::Ask => 1,
+            Mode::AutoEdit => 2,
+            Mode::Yolo => 3,
+        }
+    }
+
     pub const ALL: [Mode; 4] = [Self::Plan, Self::Ask, Self::AutoEdit, Self::Yolo];
 
     pub fn as_str(self) -> &'static str {

@@ -2,7 +2,7 @@
 //   node build.mjs          production build (minified, no sourcemaps)
 //   node build.mjs --dev    development build (sourcemaps, not minified)
 import { build } from 'esbuild';
-import { cpSync, mkdirSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -22,8 +22,7 @@ const common = {
 };
 
 const started = Date.now();
-
-await Promise.all([
+const jobs = [
   // Local API + WebSocket server (Node). npm packages stay external so the
   // native node-pty addon is resolved from node_modules at runtime.
   build({
@@ -34,25 +33,6 @@ await Promise.all([
     format: 'esm',
     target: 'node22',
     packages: 'external',
-  }),
-  // Electron main process (runs the same server in-process) and preload.
-  build({
-    ...common,
-    entryPoints: [join(root, 'desktop/main.ts')],
-    outfile: join(out, 'desktop/main.cjs'),
-    platform: 'node',
-    format: 'cjs',
-    target: 'node22',
-    packages: 'external',
-  }),
-  build({
-    ...common,
-    entryPoints: [join(root, 'desktop/preload.ts')],
-    outfile: join(out, 'desktop/preload.cjs'),
-    platform: 'node',
-    format: 'cjs',
-    target: 'node22',
-    external: ['electron'],
   }),
   // Web UI (Preact + Monaco + xterm.js + codicons).
   build({
@@ -71,18 +51,44 @@ await Promise.all([
   build({
     ...common,
     entryPoints: {
-      'editor.worker': 'monaco-editor/esm/vs/editor/editor.worker.js',
-      'json.worker': 'monaco-editor/esm/vs/language/json/json.worker.js',
-      'css.worker': 'monaco-editor/esm/vs/language/css/css.worker.js',
-      'html.worker': 'monaco-editor/esm/vs/language/html/html.worker.js',
-      'ts.worker': 'monaco-editor/esm/vs/language/typescript/ts.worker.js',
+      'editor.worker': 'monaco-editor/editor/editor.worker.js',
+      'json.worker': 'monaco-editor/language/json/json.worker.js',
+      'css.worker': 'monaco-editor/language/css/css.worker.js',
+      'html.worker': 'monaco-editor/language/html/html.worker.js',
+      'ts.worker': 'monaco-editor/language/typescript/ts.worker.js',
     },
     outdir: join(out, 'web/workers'),
     platform: 'browser',
     format: 'iife',
     target: 'es2022',
   }),
-]);
+];
+
+// Electron main process (runs the same server in-process) and preload.
+if (existsSync(join(root, 'desktop/main.ts'))) {
+  jobs.push(
+    build({
+      ...common,
+      entryPoints: [join(root, 'desktop/main.ts')],
+      outfile: join(out, 'desktop/main.cjs'),
+      platform: 'node',
+      format: 'cjs',
+      target: 'node22',
+      packages: 'external',
+    }),
+    build({
+      ...common,
+      entryPoints: [join(root, 'desktop/preload.ts')],
+      outfile: join(out, 'desktop/preload.cjs'),
+      platform: 'node',
+      format: 'cjs',
+      target: 'node22',
+      external: ['electron'],
+    }),
+  );
+}
+
+await Promise.all(jobs);
 
 cpSync(join(root, 'web/index.html'), join(out, 'web/index.html'));
 cpSync(join(root, 'web/favicon.svg'), join(out, 'web/favicon.svg'));

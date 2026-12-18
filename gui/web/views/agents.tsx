@@ -76,7 +76,7 @@ function SessionView({ term, piReady }: { term: TerminalInfo; piReady: boolean |
         <div class="editor-banner warn">
           <Icon name="warning" />
           <span>
-            Pi 0.85.1 is not installed, so the launcher cannot start an interactive agent. Run <code>./scripts/setup-pi.sh</code>, then launch again. Press <kbd>o</kbd> in the launcher to preview the guarded session offline.
+            Pi 0.85.1 is not installed, so the Pi backend cannot start an interactive agent. Run <code>{status.value?.platform === 'win32' ? '.\\scripts\\setup-pi.ps1' : './scripts/setup-pi.sh'}</code>, or switch Agent Backend to Native Rust Agent in Settings. Press <kbd>o</kbd> in the launcher to preview the guarded session offline.
           </span>
         </div>
       ) : null}

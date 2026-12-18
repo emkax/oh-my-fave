@@ -6,8 +6,10 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'n
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
+  AGENT_BACKENDS,
   RUNTIME_MODES,
   WORKFLOWS_MODES,
+  type AgentBackend,
   type RuntimeMode,
   type WorkflowsMode,
 } from './validate.ts';
@@ -16,6 +18,7 @@ export interface Settings {
   project: string;
   runtimeMode?: RuntimeMode | undefined;
   workflowsMode?: WorkflowsMode | undefined;
+  agentBackend?: AgentBackend | undefined;
   recentWorkspaces: string[];
 }
 
@@ -41,6 +44,9 @@ export function sanitizeSettings(raw: unknown): Settings {
   }
   if (typeof r.workflowsMode === 'string' && (WORKFLOWS_MODES as readonly string[]).includes(r.workflowsMode)) {
     out.workflowsMode = r.workflowsMode as WorkflowsMode;
+  }
+  if (typeof r.agentBackend === 'string' && (AGENT_BACKENDS as readonly string[]).includes(r.agentBackend)) {
+    out.agentBackend = r.agentBackend as AgentBackend;
   }
   if (Array.isArray(r.recentWorkspaces)) {
     out.recentWorkspaces = r.recentWorkspaces

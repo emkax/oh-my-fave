@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { App } from '../app.ts';
 import { ok, type Router } from '../http.ts';
 import {
+  AGENT_BACKENDS,
   ROLES,
   RUNTIME_MODES,
   WORKFLOWS_MODES,
@@ -12,6 +13,7 @@ import {
   oneOf,
   slugId,
   ValidationError,
+  type AgentBackend,
   type RuntimeMode,
   type WorkflowsMode,
 } from '../validate.ts';
@@ -27,6 +29,8 @@ export function registerCoreRoutes(router: Router, app: App): void {
       bin: app.bin ?? null,
       binFound: version.ok,
       binError: version.ok ? null : version.error,
+      agentBin: app.agentBin ?? null,
+      nativeAgentFound: Boolean(app.agentBin),
       version: version.ok ? version.data : null,
       workspace: app.workspace,
       stateDir: app.stateDir,
@@ -42,7 +46,12 @@ export function registerCoreRoutes(router: Router, app: App): void {
 
   router.post('/api/settings', (req) => {
     const body = objectBody(req.body);
-    const patch: { project?: string; runtimeMode?: RuntimeMode | undefined; workflowsMode?: WorkflowsMode | undefined } = {};
+    const patch: {
+      project?: string;
+      runtimeMode?: RuntimeMode | undefined;
+      workflowsMode?: WorkflowsMode | undefined;
+      agentBackend?: AgentBackend | undefined;
+    } = {};
     if ('project' in body) patch.project = slugId(body.project, 'project');
     if ('runtimeMode' in body) {
       patch.runtimeMode = body.runtimeMode === null ? undefined : oneOf(body.runtimeMode, RUNTIME_MODES, 'runtimeMode');
@@ -50,6 +59,10 @@ export function registerCoreRoutes(router: Router, app: App): void {
     if ('workflowsMode' in body) {
       patch.workflowsMode =
         body.workflowsMode === null ? undefined : oneOf(body.workflowsMode, WORKFLOWS_MODES, 'workflowsMode');
+    }
+    if ('agentBackend' in body) {
+      patch.agentBackend =
+        body.agentBackend === null ? undefined : oneOf(body.agentBackend, AGENT_BACKENDS, 'agentBackend');
     }
     if (Object.keys(patch).length === 0) throw new ValidationError('no supported settings in request');
     return ok(app.updateSettings(patch));

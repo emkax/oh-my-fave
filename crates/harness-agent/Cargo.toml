@@ -11,6 +11,7 @@ name = "ohmyfave-agent"
 path = "src/bin/ohmyfave-agent.rs"
 
 [dependencies]
+base64 = "0.22"
 chrono.workspace = true
 clap.workspace = true
 crossterm.workspace = true

@@ -7,13 +7,17 @@
 //! gate in the same process before it runs.
 
 pub mod abort;
+pub mod diff;
 pub mod error;
+pub mod glob;
 pub mod model;
 pub mod permission;
 pub mod provider;
 pub mod redact;
 pub mod settings;
+pub mod tools;
 pub mod types;
+pub mod walk;
 
 pub use abort::AbortSignal;
 pub use error::{AgentError, ProviderErrorKind, Result};

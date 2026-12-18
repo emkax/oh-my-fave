@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 /// What went wrong talking to a model provider. Drives retry and recovery.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderErrorKind {
     /// Missing or rejected credentials (401/403).

@@ -69,5 +69,5 @@ pub use templates::{
 };
 pub use verification::{
     AcceptanceVerificationRecord, GateVerdict, TestingRunner, TrustedVerificationConfig,
-    TrustedVerificationRunner,
+    TrustedVerificationRunner, verify_folder_structure_gate,
 };

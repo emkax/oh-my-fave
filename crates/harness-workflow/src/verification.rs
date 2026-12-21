@@ -227,6 +227,17 @@ impl Drop for VerifWorktreeGuard {
     }
 }
 
+/// Deterministic folder-structure compliance audit for a worktree or integrated SHA.
+/// Enforces per-folder `.md` guides, non-empty content, and valid relative links.
+pub fn verify_folder_structure_gate(
+    worktree_root: &Path,
+    role_filter: Option<Role>,
+) -> Result<harness_context::StructureAuditReport> {
+    let opts = harness_context::FolderScanOptions::default();
+    let index = harness_context::FolderStructureIndex::scan(worktree_root, &opts)?;
+    Ok(index.audit(role_filter))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GateVerdict {

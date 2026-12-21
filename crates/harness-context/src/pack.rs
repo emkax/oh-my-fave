@@ -31,6 +31,8 @@ pub struct ContextPack {
     pub authoritative_refs: Vec<String>,
     pub scoped_files: Vec<ScopedContextFile>,
     pub skills: SkillCatalogSelection,
+    #[serde(default)]
+    pub folder_map: Option<String>,
     pub estimated_total_tokens: usize,
 }
 
@@ -126,7 +128,23 @@ impl<'a> ContextPackBuilder<'a> {
             authoritative_refs.push(format!("contract:{cref}"));
         }
 
-        let est_total = skills.estimated_tokens_used + file_chars.div_ceil(4);
+        let folder_map = if worktree_root.is_dir() {
+            let scan_opts = crate::structure::FolderScanOptions {
+                max_depth: 4,
+                ..crate::structure::FolderScanOptions::default()
+            };
+            crate::structure::FolderStructureIndex::scan(worktree_root, &scan_opts)
+                .ok()
+                .map(|idx| idx.render_compact_map(400, Some(ticket.role)))
+                .filter(|s| !s.is_empty())
+        } else {
+            None
+        };
+        let map_tokens = folder_map
+            .as_deref()
+            .map(crate::manifest::estimate_tokens)
+            .unwrap_or(0);
+        let est_total = skills.estimated_tokens_used + file_chars.div_ceil(4) + map_tokens;
 
         Ok(ContextPack {
             project_id: project_id.clone(),
@@ -140,6 +158,7 @@ impl<'a> ContextPackBuilder<'a> {
             authoritative_refs,
             scoped_files,
             skills,
+            folder_map,
             estimated_total_tokens: est_total,
         })
     }

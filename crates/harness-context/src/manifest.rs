@@ -12,6 +12,7 @@ pub const DEFAULT_RESERVED_COMPLETION_TOKENS: usize = 2048;
 #[serde(rename_all = "snake_case")]
 pub enum ContextLayerKind {
     WorkspaceInvariant,
+    FolderNavigation,
     RolePolicy,
     TaskTicket,
     ContractSnapshot,
@@ -23,7 +24,11 @@ impl ContextLayerKind {
     pub fn is_stable_prefix(self) -> bool {
         matches!(
             self,
-            Self::WorkspaceInvariant | Self::RolePolicy | Self::TaskTicket | Self::ContractSnapshot
+            Self::WorkspaceInvariant
+                | Self::FolderNavigation
+                | Self::RolePolicy
+                | Self::TaskTicket
+                | Self::ContractSnapshot
         )
     }
 

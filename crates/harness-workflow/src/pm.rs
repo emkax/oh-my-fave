@@ -557,5 +557,58 @@ fn build_rendered_file_map(p: &PmDraftPayload) -> Result<BTreeMap<String, String
     map.insert("tickets.csv".into(), csv);
     map.insert("TRACEABILITY.csv".into(), trace);
 
+    // Concise agent navigation hub for this generated plan revision.
+    let plan_readme = format!(
+        "# Plan `{}` (rev {})\n\n\
+Generated PM planning package: {} requirement(s), {} acceptance criteria, {} ticket(s).\n\n\
+## Reading Order\n\n\
+1. [`REQUIREMENTS.MD`](REQUIREMENTS.MD) — Scope, actors, assumptions, exclusions\n\
+2. [`ACCEPTANCE-CRITERIA.MD`](ACCEPTANCE-CRITERIA.MD) — Verifiable AC definitions\n\
+3. [`ARCHITECTURE.MD`](ARCHITECTURE.MD) & [`FOLDER-STRUCTURE.md`](FOLDER-STRUCTURE.md) — Target directories & role ownership\n\
+4. [`API-CONTRACT.yaml`](API-CONTRACT.yaml) & [`DATA-MODEL.md`](DATA-MODEL.md) — Shared contracts\n\
+5. [`tickets.json`](tickets.json) / [`tickets.csv`](tickets.csv) & [`TRACEABILITY.csv`](TRACEABILITY.csv) — Executable ticket DAG\n\
+6. [`TEST-PLAN.MD`](TEST-PLAN.MD) & [`RISKS.MD`](RISKS.MD) — Verification strategy and risks\n\
+7. [`manifest.json`](manifest.json) — SHA-256 provenance manifest\n",
+        p.plan_id,
+        p.revision,
+        p.requirements.len(),
+        p.acceptance_criteria.len(),
+        p.tickets.len(),
+    );
+    map.insert("README.md".into(), plan_readme);
+
+    // Target project folder blueprint derived from ticket write scopes and roles.
+    let mut folder_owners: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for t in &p.tickets {
+        for wp in &t.scope.write_paths {
+            let root_dir = wp
+                .as_str()
+                .split('/')
+                .next()
+                .unwrap_or("")
+                .trim_end_matches('*');
+            if !root_dir.is_empty() {
+                folder_owners
+                    .entry(root_dir.to_string())
+                    .or_default()
+                    .insert(t.role.as_str().to_string());
+            }
+        }
+    }
+    let mut folder_md = String::from(
+        "# Target Folder Structure\n\n\
+Every non-empty source folder must contain a concise `.md` guide (keep existing `.md`, else add `README.md`).\n\n\
+| Folder | Owning Role(s) | Required Guide |\n\
+|---|---|---|\n",
+    );
+    for (dir, owners) in &folder_owners {
+        let joined = owners.iter().cloned().collect::<Vec<_>>().join(", ");
+        folder_md.push_str(&format!("| `{dir}/` | `{joined}` | `{dir}/README.md` |\n"));
+    }
+    folder_md.push_str(
+        "\nRun `ohmyfave structure audit --strict` to verify documentation coverage and link health.\n",
+    );
+    map.insert("FOLDER-STRUCTURE.md".into(), folder_md);
+
     Ok(map)
 }

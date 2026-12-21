@@ -6,6 +6,7 @@ pub mod manifest;
 pub mod optimization;
 pub mod pack;
 pub mod skills;
+pub mod structure;
 
 pub use authoring::{ScaffoldSkillResult, scaffold_skill_package, validate_authored_skill};
 pub use compaction::{
@@ -25,4 +26,10 @@ pub use pack::{BuildContextPackRequest, ContextPack, ContextPackBuilder, ScopedC
 pub use skills::{
     DEFAULT_SKILL_DESCRIPTION_BUDGET_TOKENS, SkillCatalogSelection, SkillManifest, SkillRegistry,
     SkillSummary, validate_skill_name,
+};
+pub use structure::{
+    FolderGuideStatus, FolderNode, FolderScanOptions, FolderStructureIndex, GUIDE_PRIORITY,
+    IGNORED_DIR_NAMES, PlannedGuideFile, SUMMARY_READ_PREFIX_BYTES, ScaffoldFolderDocsOptions,
+    ScaffoldFolderDocsReport, StructureAuditFinding, StructureAuditReport, StructureFindingKind,
+    extract_summary_line, is_ignored_dir, scaffold_missing_folder_guides,
 };

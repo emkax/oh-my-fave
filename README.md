@@ -22,7 +22,7 @@ flowchart TD
 | `harness-workspace` | Git worktrees, exclusive write-scope leases, Docker/bwrap/macOS SBPL/Windows native wrappers, `FsBroker`, `CommandBroker` |
 | `harness-pi` | Pinned Pi `0.85.1` RPC client, role session factory, thin `pi-bridge/src/harness-bridge.ts`, `fake_pi` |
 | `harness-mcp` | 6 approved MCP servers (`config/mcp/approved-servers.toml`), SSRF egress validation, session gateway, `DocumentDesignConnector` |
-| `harness-context` | 11 curated `SKILL.md` skills, `scaffold_skill_package` authoring, role context packs, 64-tool deferred discovery |
+| `harness-context` | 29 curated `SKILL.md` skills (7 universal + 22 role-specific), `scaffold_skill_package` authoring, role context packs, folder navigation (`structure.rs`), 64-tool deferred discovery |
 | `harness-github` | GitHub REST/GraphQL client (`reqwest`), Project v2 discovery, durable outbox reconciliation, HMAC-SHA256 webhook processor |
 | `harness-workflow` | Intake (incl. XLSX/DOCX/PDF), PM artifacts, DAG approval, BE/FE/QA runners, workflow templates (`feature`, `bugfix`, `refactor`), recovery, reports |
 | `harness-cli` | Global **`ohmyfave`** binary (interactive `ratatui` TUI + guarded Pi launcher on TTY) & `harness` CLI parity |

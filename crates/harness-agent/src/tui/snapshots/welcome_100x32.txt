@@ -19,7 +19,7 @@
         session  saved as you go · resume with --continue
 
         ❯ Describe a change, a bug, or a question about this code.
-          /help commands · Shift+Tab mode · Ctrl+L model · Ctrl+T thinking · Esc stop
+          /login connect · /help commands · Shift+Tab mode · Ctrl+L model · Ctrl+T thinking
 
 
 

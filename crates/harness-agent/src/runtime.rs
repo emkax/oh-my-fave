@@ -20,7 +20,7 @@ use crate::context::{ContextFile, PromptInputs, build_system_prompt, load_contex
 use crate::error::{AgentError, Result};
 use crate::model::{ModelInfo, ModelRegistry, ThinkingLevel};
 use crate::permission::{Gate, Mode, RoleProfile, Rule};
-use crate::provider::{Provider, create_provider};
+use crate::provider::{Provider, create_provider_with_options};
 use crate::redact::Redactor;
 use crate::resources::{
     PromptTemplate, Skill, expand_template, load_skills, load_templates, resource_dirs,
@@ -129,8 +129,24 @@ pub const WORKFLOW_BRIDGE_COMMANDS: &[(&str, &str)] = &[
 
 pub const BUILTIN_COMMANDS: &[(&str, &str)] = &[
     ("help", "Show commands and keys"),
+    (
+        "login",
+        "Connect a provider (API key, OAuth, free tier, or import): /login [provider]",
+    ),
+    (
+        "logout",
+        "Disconnect a saved provider: /logout [provider|all]",
+    ),
+    (
+        "providers",
+        "List providers, test connections, or import CLI credentials",
+    ),
     ("model", "Show or switch the model: /model provider/id"),
     ("models", "List available models"),
+    (
+        "map",
+        "Workspace folder map, audit, or scaffold: /map [depth|audit|scaffold [--apply]]",
+    ),
     (
         "thinking",
         "Set thinking level: off, minimal, low, medium, high, xhigh",
@@ -196,6 +212,7 @@ pub struct Runtime {
     pub skills: Vec<Skill>,
     pub templates: Vec<PromptTemplate>,
     pub system_prompt: String,
+    folder_map: Option<String>,
     custom_prompt: Option<String>,
     append_prompt: Option<String>,
     pub usage: Usage,
@@ -243,7 +260,13 @@ impl Runtime {
         }
         let secrets = secret_env_names(&registry);
         let mut ctx = ToolContext::new(&cwd);
-        ctx.redactor = Arc::new(Redactor::from_env(&secrets));
+        let mut redactor = Redactor::from_env(&secrets);
+        if let Ok(store) = crate::auth::AuthStore::load(&agent_dir) {
+            for s in store.stored_secrets() {
+                redactor.add_secret(s);
+            }
+        }
+        ctx.redactor = Arc::new(redactor);
         ctx.secret_env = Arc::new(secrets);
         if let Some(sh) = &settings.shell_path {
             ctx.shell = sh.clone();
@@ -300,6 +323,12 @@ impl Runtime {
                 load_templates(&dirs("prompts")),
             )
         };
+        let folder_map = if opts.no_context_files {
+            None
+        } else {
+            let nav = crate::nav::build_workspace_map(&cwd, 3, 500);
+            (!nav.compact_map.is_empty()).then_some(nav.compact_map)
+        };
         let mut rt = Self {
             settings,
             registry,
@@ -318,6 +347,7 @@ impl Runtime {
             skills,
             templates,
             system_prompt: String::new(),
+            folder_map,
             custom_prompt: opts.system_prompt,
             append_prompt: opts.append_system_prompt,
             usage: Usage::default(),
@@ -331,21 +361,31 @@ impl Runtime {
         Ok(rt)
     }
 
+    pub fn active_skills(&self) -> Vec<&Skill> {
+        let active_role = self.gate.role.as_ref().map(|r| r.name.as_str());
+        self.skills
+            .iter()
+            .filter(|s| s.is_compatible_with(active_role))
+            .collect()
+    }
+
     pub fn rebuild_prompt(&mut self) {
         let specs: Vec<_> = self
             .tools
             .iter()
             .map(|t| crate::tools::spec(t.as_ref()))
             .collect();
+        let scoped_skills: Vec<_> = self.active_skills().into_iter().cloned().collect();
         self.system_prompt = build_system_prompt(&PromptInputs {
             cwd: &self.cwd,
             tools: &specs,
             context_files: &self.context_files,
-            skills: &self.skills,
+            skills: &scoped_skills,
             mode: self.gate.mode,
             role: self.gate.role.as_ref(),
             custom: self.custom_prompt.as_deref(),
             append: self.append_prompt.as_deref(),
+            folder_map: self.folder_map.as_deref(),
             model_name: &self.model.name,
         });
     }
@@ -395,6 +435,43 @@ impl Runtime {
         self.model = model;
         self.rebuild_prompt();
         Ok(())
+    }
+
+    /// Reloads `models.json`, refreshes secret redaction from `auth.json`, and
+    /// switches to `switch_to_provider` when currently on `scripted/scripted`
+    /// or when the active model already belongs to that provider.
+    pub fn refresh_auth_and_registry(
+        &mut self,
+        switch_to_provider: Option<&str>,
+    ) -> Result<Option<String>> {
+        self.registry = ModelRegistry::load(&self.agent_dir)?;
+        let secrets = secret_env_names(&self.registry);
+        let mut redactor = Redactor::from_env(&secrets);
+        if let Ok(store) = crate::auth::AuthStore::load(&self.agent_dir) {
+            for s in store.stored_secrets() {
+                redactor.add_secret(s);
+            }
+        }
+        self.ctx.redactor = Arc::new(redactor);
+        self.ctx.secret_env = Arc::new(secrets);
+
+        let canonical = switch_to_provider
+            .and_then(|p| self.registry.canonical_provider_name(p).map(str::to_string));
+
+        if let Some(ref target) = canonical
+            && (self.model.provider == "scripted" || self.model.provider == *target)
+            && let Some(m) = self.registry.default_model_for_provider(target)
+        {
+            let spec = format!("{}/{}", m.provider, m.id);
+            if self.model.provider == "scripted" {
+                self.set_model(&spec)?;
+                return Ok(Some(spec));
+            }
+        }
+        if !self.provider_override {
+            self.provider = build_provider(&self.registry, &self.model, &self.agent_dir)?;
+        }
+        Ok(None)
     }
 
     pub fn set_thinking(&mut self, level: ThinkingLevel) -> Result<()> {
@@ -539,7 +616,8 @@ impl Runtime {
             return false;
         };
         let name = rest.split_whitespace().next().unwrap_or("");
-        BUILTIN_COMMANDS.iter().any(|(n, _)| *n == name)
+        name == "connect"
+            || BUILTIN_COMMANDS.iter().any(|(n, _)| *n == name)
             || WORKFLOW_BRIDGE_COMMANDS.iter().any(|(n, _)| *n == name)
     }
 
@@ -559,7 +637,7 @@ impl Runtime {
             source: "prompt",
             path: Some(t.path.clone()),
         }));
-        out.extend(self.skills.iter().map(|s| CommandInfo {
+        out.extend(self.active_skills().into_iter().map(|s| CommandInfo {
             name: format!("skill:{}", s.name),
             description: s.description.clone(),
             source: "skill",
@@ -749,7 +827,7 @@ impl Runtime {
                 for m in self.registry.models() {
                     let key = m.provider == "scripted"
                         || resolve_api_key(&self.registry, &m.provider, &self.agent_dir).is_some()
-                        || m.base_url.starts_with("http://127.0.0.1");
+                        || crate::model::is_local_url(&m.base_url);
                     s.push_str(&format!(
                         "  {} {}/{}  {}  {}k ctx\n",
                         if key { "●" } else { "○" },
@@ -759,8 +837,326 @@ impl Runtime {
                         m.context_window / 1000
                     ));
                 }
-                s.push_str("● key available or local  ○ needs an API key");
+                s.push_str("● key available or local  ○ needs /login <provider>");
                 info(s)
+            }
+            "map" => {
+                let mut parts = args.split_whitespace();
+                match parts.next().unwrap_or("") {
+                    "audit" => {
+                        let depth = parts
+                            .next()
+                            .and_then(|d| d.parse::<usize>().ok())
+                            .unwrap_or(4)
+                            .clamp(1, 8);
+                        let audit = crate::nav::audit_workspace_structure(&self.cwd, depth);
+                        let verdict = if audit.passed() { "PASS" } else { "FAIL" };
+                        let mut s = format!(
+                            "Folder Structure Audit: {verdict} (depth {depth}, {}/{} folders documented, {} issue(s))\n",
+                            audit.documented_folders,
+                            audit.total_folders,
+                            audit.issues.len()
+                        );
+                        for issue in audit.issues.iter().take(30) {
+                            let kind = match issue.kind {
+                                crate::nav::StructureIssueKind::MissingGuide => "missing",
+                                crate::nav::StructureIssueKind::EmptyGuide => "empty",
+                                crate::nav::StructureIssueKind::OversizedGuide => "oversized",
+                                crate::nav::StructureIssueKind::BrokenLink => "broken-link",
+                            };
+                            let loc = match &issue.file {
+                                Some(f) if issue.folder == "." => f.clone(),
+                                Some(f) => format!("{}/{f}", issue.folder),
+                                None => format!("{}/", issue.folder),
+                            };
+                            s.push_str(&format!("  [{kind}] {loc} — {}\n", issue.detail));
+                        }
+                        if audit.issues.len() > 30 {
+                            s.push_str(&format!(
+                                "  … (+{} more issues)\n",
+                                audit.issues.len() - 30
+                            ));
+                        }
+                        info(s.trim_end().to_string())
+                    }
+                    "scaffold" => {
+                        let apply = parts.any(|p| p == "--apply");
+                        let plans = crate::nav::scaffold_missing_guides(&self.cwd, 4, apply)?;
+                        if plans.is_empty() {
+                            return info(
+                                "All scanned folders already have a .md guide; nothing to scaffold."
+                                    .into(),
+                            );
+                        }
+                        if apply {
+                            let nav = crate::nav::build_workspace_map(&self.cwd, 3, 500);
+                            self.folder_map =
+                                (!nav.compact_map.is_empty()).then_some(nav.compact_map);
+                            self.rebuild_prompt();
+                            let mut s = format!("Created {} README.md guide(s):\n", plans.len());
+                            for p in &plans {
+                                s.push_str(&format!("  + {}\n", p.target_rel));
+                            }
+                            s.push_str("Workspace navigation map refreshed in system prompt.");
+                            info(s)
+                        } else {
+                            let mut s = format!(
+                                "Dry-run: would create {} README.md guide(s):\n",
+                                plans.len()
+                            );
+                            for p in &plans {
+                                s.push_str(&format!("  • {}\n", p.target_rel));
+                            }
+                            s.push_str("Run /map scaffold --apply to create these files.");
+                            info(s)
+                        }
+                    }
+                    first => {
+                        let depth = first.parse::<usize>().unwrap_or(4).clamp(1, 8);
+                        let nav = crate::nav::build_workspace_map(&self.cwd, depth, 1200);
+                        let mut s = format!(
+                            "Workspace Map (depth {depth}, {}/{} folders documented, ~{} est tokens):\n{}\n",
+                            nav.documented_folders,
+                            nav.total_folders,
+                            nav.estimated_tokens,
+                            nav.compact_map
+                        );
+                        if nav.missing_folders.is_empty() {
+                            s.push_str("All scanned folders have a .md guide.");
+                        } else {
+                            s.push_str(&format!(
+                                "Missing .md guides ({}): {}",
+                                nav.missing_folders.len(),
+                                nav.missing_folders
+                                    .iter()
+                                    .take(20)
+                                    .cloned()
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            ));
+                            if nav.missing_folders.len() > 20 {
+                                s.push_str(&format!(
+                                    " … (+{} more)",
+                                    nav.missing_folders.len() - 20
+                                ));
+                            }
+                            s.push_str("\nTip: /map audit · /map scaffold [--apply]");
+                        }
+                        info(s)
+                    }
+                }
+            }
+            "providers" => {
+                let mut parts = args.split_whitespace();
+                match parts.next().unwrap_or("") {
+                    "" | "list" | "status" => {
+                        let statuses =
+                            crate::auth::provider_statuses(&self.registry, &self.agent_dir);
+                        info(crate::auth::format_provider_status_table(&statuses))
+                    }
+                    "import" => {
+                        let filter = parts.next();
+                        let home = crate::settings::home_dir();
+                        let report = crate::auth::import_external_credentials(
+                            &home,
+                            &self.agent_dir,
+                            &self.registry,
+                            filter,
+                        )?;
+                        let first = report.imported.first().map(|c| c.provider.clone());
+                        let switched = self.refresh_auth_and_registry(first.as_deref())?;
+                        if report.imported.is_empty() {
+                            return info(
+                                "No external CLI credentials found to import (checked Pi, OpenCode, Command Code, Codex, GitHub Copilot)."
+                                    .into(),
+                            );
+                        }
+                        let mut msg = format!("Imported {} provider(s):\n", report.imported.len());
+                        for c in &report.imported {
+                            msg.push_str(&format!(
+                                "  ● {} ({}, {}) from {}\n",
+                                c.provider,
+                                if c.is_oauth { "oauth" } else { "api_key" },
+                                c.masked_key,
+                                c.source_name
+                            ));
+                        }
+                        if let Some(m) = switched {
+                            msg.push_str(&format!("Active model switched to {m}."));
+                        }
+                        info(msg.trim_end().to_string())
+                    }
+                    "test" => {
+                        let client = crate::provider::http_client()?;
+                        let targets: Vec<String> = match parts.next() {
+                            Some(p) => {
+                                let canon =
+                                    self.registry.canonical_provider_name(p).ok_or_else(|| {
+                                        AgentError::Invalid(format!("unknown provider '{p}'"))
+                                    })?;
+                                vec![canon.to_string()]
+                            }
+                            None => crate::auth::connected_remote_providers(
+                                &self.registry,
+                                &self.agent_dir,
+                            )
+                            .into_iter()
+                            .map(|s| s.provider)
+                            .collect(),
+                        };
+                        if targets.is_empty() {
+                            return info(
+                                "No remote providers connected to test. Run /login <provider> first."
+                                    .into(),
+                            );
+                        }
+                        let mut out = String::from("Connection test results:\n");
+                        for target in targets {
+                            let res = crate::auth::test_provider_connection(
+                                &client,
+                                &self.registry,
+                                &target,
+                                &self.agent_dir,
+                            )
+                            .await?;
+                            out.push_str(&format!(
+                                "  {} {:<18} {}\n",
+                                if res.ok { "●" } else { "✗" },
+                                res.provider,
+                                res.message
+                            ));
+                        }
+                        info(out.trim_end().to_string())
+                    }
+                    other => Err(AgentError::Invalid(format!(
+                        "unknown /providers subcommand '{other}' (use list, test [provider], or import)"
+                    ))),
+                }
+            }
+            "login" | "connect" => {
+                if args.is_empty() {
+                    let statuses = crate::auth::provider_statuses(&self.registry, &self.agent_dir);
+                    let mut out = crate::auth::format_provider_status_table(&statuses);
+                    out.push_str(
+                        "\n\nUsage:\n  /login <provider> <api_key>   Save API key\n  /login opencode public        Enable OpenCode free tier\n  /login import                 Import from Pi/OpenCode/CommandCode/Codex/Copilot",
+                    );
+                    return info(out);
+                }
+                let mut parts = args.splitn(2, char::is_whitespace);
+                let target = parts.next().unwrap_or("").trim();
+                let secret = parts.next().map(str::trim).unwrap_or("");
+                if target.eq_ignore_ascii_case("import") {
+                    let home = crate::settings::home_dir();
+                    let filter = (!secret.is_empty()).then_some(secret);
+                    let report = crate::auth::import_external_credentials(
+                        &home,
+                        &self.agent_dir,
+                        &self.registry,
+                        filter,
+                    )?;
+                    let first = report.imported.first().map(|c| c.provider.clone());
+                    let switched = self.refresh_auth_and_registry(first.as_deref())?;
+                    if report.imported.is_empty() {
+                        return info(
+                            "No external CLI credentials found (checked Pi, OpenCode, Command Code, Codex, GitHub Copilot)."
+                                .into(),
+                        );
+                    }
+                    let mut msg = format!("Imported {} provider(s):\n", report.imported.len());
+                    for c in &report.imported {
+                        msg.push_str(&format!(
+                            "  ● {} ({}) from {}\n",
+                            c.provider, c.masked_key, c.source_name
+                        ));
+                    }
+                    if let Some(m) = switched {
+                        msg.push_str(&format!("Active model switched to {m}."));
+                    }
+                    return info(msg.trim_end().to_string());
+                }
+                let p_info = self
+                    .registry
+                    .provider(target)
+                    .ok_or_else(|| {
+                        AgentError::Invalid(format!(
+                            "unknown provider '{target}'. Run /providers to see available providers."
+                        ))
+                    })?
+                    .clone();
+                if secret.is_empty() {
+                    let methods: Vec<&str> =
+                        p_info.login_methods.iter().map(|m| m.label()).collect();
+                    let mut msg = format!(
+                        "{} ({})\n  Base URL: {}\n  Methods: {}\n",
+                        p_info.display(),
+                        p_info.name,
+                        p_info.base_url,
+                        methods.join(", ")
+                    );
+                    if let Some(env) = &p_info.api_key_env {
+                        msg.push_str(&format!("  Env var: {env}\n"));
+                    }
+                    if let Some(url) = &p_info.key_url {
+                        msg.push_str(&format!("  Get key: {url}\n"));
+                    }
+                    msg.push_str(&format!("  Connect: /login {} <api_key>", p_info.name));
+                    if p_info.name == "opencode" {
+                        msg.push_str("   (or: /login opencode public)");
+                    }
+                    return info(msg);
+                }
+                let mut store = crate::auth::AuthStore::load(&self.agent_dir)?;
+                let label = if secret.eq_ignore_ascii_case("public") {
+                    Some("public free tier".into())
+                } else {
+                    None
+                };
+                store.set_api_key(&p_info.name, secret, label);
+                store.save(&self.agent_dir)?;
+                let masked = crate::auth::mask_secret(secret);
+                let switched = self.refresh_auth_and_registry(Some(&p_info.name))?;
+                let mut msg = format!(
+                    "Connected {} ({}) — key saved to auth.json ({masked}).",
+                    p_info.display(),
+                    p_info.name
+                );
+                if let Some(m) = switched {
+                    msg.push_str(&format!(" Active model switched to {m}."));
+                }
+                info(msg)
+            }
+            "logout" => {
+                if args.is_empty() {
+                    let store = crate::auth::AuthStore::load(&self.agent_dir)?;
+                    if store.entries.is_empty() {
+                        return info("No saved provider logins in auth.json.".into());
+                    }
+                    let names: Vec<String> = store.entries.keys().cloned().collect();
+                    return info(format!(
+                        "Saved logins: {}\nUsage: /logout <provider>  or  /logout all",
+                        names.join(", ")
+                    ));
+                }
+                let mut store = crate::auth::AuthStore::load(&self.agent_dir)?;
+                if args.eq_ignore_ascii_case("all") {
+                    let n = store.clear_all();
+                    store.save(&self.agent_dir)?;
+                    self.refresh_auth_and_registry(None)?;
+                    return info(format!("Removed {n} saved credential(s) from auth.json."));
+                }
+                let canonical = self
+                    .registry
+                    .canonical_provider_name(args)
+                    .unwrap_or(args)
+                    .to_string();
+                let removed = store.remove(&canonical) || store.remove(args);
+                if removed {
+                    store.save(&self.agent_dir)?;
+                    self.refresh_auth_and_registry(None)?;
+                    info(format!("Logged out of {canonical}."))
+                } else {
+                    info(format!("No saved login found for '{canonical}'."))
+                }
             }
             "thinking" => {
                 if args.is_empty() {
@@ -1034,8 +1430,17 @@ impl Runtime {
                         f.content.len()
                     ));
                 }
-                s.push_str(&format!("Skills ({}):\n", self.skills.len()));
-                for k in &self.skills {
+                let active = self.active_skills();
+                match self.gate.role.as_ref() {
+                    Some(r) => s.push_str(&format!(
+                        "Skills ({} active for {} / {} discovered):\n",
+                        active.len(),
+                        r.name,
+                        self.skills.len()
+                    )),
+                    None => s.push_str(&format!("Skills ({}):\n", active.len())),
+                }
+                for k in active {
                     s.push_str(&format!("  /skill:{} — {}\n", k.name, k.description));
                 }
                 s.push_str(&format!("Prompt templates ({}):\n", self.templates.len()));
@@ -1098,28 +1503,48 @@ fn build_provider(
     model: &ModelInfo,
     agent_dir: &Path,
 ) -> Result<Arc<dyn Provider>> {
-    let key = resolve_api_key(registry, &model.provider, agent_dir);
-    let env = registry
-        .provider(&model.provider)
-        .and_then(|p| p.api_key_env.clone());
-    create_provider(model, key, env)
+    let auth = crate::auth::resolve_auth(registry, &model.provider, agent_dir);
+    let info = registry.provider(&model.provider);
+    let env = info.and_then(|p| p.api_key_env.clone());
+    let auth_header = info.map(|p| p.auth_header).unwrap_or_default();
+    let extra_headers = info.map(|p| p.extra_headers.clone()).unwrap_or_default();
+    create_provider_with_options(
+        model,
+        auth.secret,
+        env,
+        auth_header,
+        auth.is_oauth,
+        extra_headers,
+    )
 }
 
-/// First model with an available key, else the offline scripted model.
+/// First model with an available key/OAuth token, else the offline scripted model.
 fn default_model(registry: &ModelRegistry, agent_dir: &Path) -> ModelInfo {
     for spec in [
         "anthropic/claude-sonnet-4-5",
         "openai/gpt-5",
+        "openai-codex/gpt-5-codex",
         "google/gemini-2.5-pro",
+        "opencode/claude-sonnet-4-5",
+        "commandcode/claude-sonnet-4-5",
+        "github-copilot/gpt-4.1",
         "openrouter/anthropic/claude-sonnet-4.5",
         "xai/grok-4",
         "deepseek/deepseek-chat",
+        "groq/moonshotai/kimi-k2-instruct",
+        "mistral/codestral-latest",
+        "cerebras/qwen-3-coder-480b",
     ] {
         if let Ok(m) = registry.find(spec)
             && resolve_api_key(registry, &m.provider, agent_dir).is_some()
         {
             return m;
         }
+    }
+    if let Some(connected) = crate::auth::connected_remote_providers(registry, agent_dir).first()
+        && let Some(m) = registry.default_model_for_provider(&connected.provider)
+    {
+        return m;
     }
     registry
         .find("scripted/scripted")

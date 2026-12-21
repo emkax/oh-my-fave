@@ -579,3 +579,89 @@ fn queue_strip_scrolling_and_odd_sizes() {
         "long previews keep the buttons visible"
     );
 }
+
+#[test]
+fn login_modal_masks_secret_and_supports_paste_and_toggle() {
+    use super::app::{LoginModal, LoginModalKind};
+
+    let mut a = app();
+    a.login_modal = Some(LoginModal::api_key(
+        "opencode",
+        "OpenCode Zen",
+        Some("https://opencode.ai/auth".into()),
+        Some("OPENCODE_API_KEY".into()),
+    ));
+    type_text(&mut a, "oc_sk_abc");
+    a.on_paste("12345");
+    let (masked_screen, _) = render(&a, 90, 24);
+    assert!(masked_screen.contains("Connect OpenCode Zen"));
+    assert!(masked_screen.contains("••••••••••••••"));
+    assert!(
+        !masked_screen.contains("oc_sk_abc12345"),
+        "secret must be masked by default"
+    );
+    a.on_key(key(KeyCode::Tab));
+    let (shown_screen, _) = render(&a, 90, 24);
+    assert!(shown_screen.contains("oc_sk_abc12345"));
+
+    let act = a.on_key(key(KeyCode::Enter));
+    match act {
+        Some(Action::SubmitLogin(modal)) => {
+            assert_eq!(modal.input, "oc_sk_abc12345");
+            assert!(
+                matches!(modal.kind, LoginModalKind::ApiKey { provider, .. } if provider == "opencode")
+            );
+        }
+        other => panic!("expected SubmitLogin, got {other:?}"),
+    }
+    assert!(a.login_modal.is_none());
+
+    // Custom provider 5-step wizard
+    a.login_modal = Some(LoginModal::custom_provider());
+    for step_val in [
+        "my-gw",
+        "http://127.0.0.1:9000/v1",
+        "openai-completions",
+        "qwen3",
+    ] {
+        type_text(&mut a, step_val);
+        assert_eq!(a.on_key(key(KeyCode::Enter)), Some(Action::Redraw));
+    }
+    type_text(&mut a, "sk-custom-99");
+    match a.on_key(key(KeyCode::Enter)) {
+        Some(Action::SubmitLogin(m)) => match m.kind {
+            LoginModalKind::CustomProvider {
+                name,
+                base_url,
+                model,
+                api_key,
+                ..
+            } => {
+                assert_eq!(name, "my-gw");
+                assert_eq!(base_url, "http://127.0.0.1:9000/v1");
+                assert_eq!(model, "qwen3");
+                assert_eq!(api_key, "sk-custom-99");
+            }
+            other => panic!("unexpected modal kind: {other:?}"),
+        },
+        other => panic!("expected SubmitLogin, got {other:?}"),
+    }
+}
+
+#[test]
+fn slash_palette_displays_login_providers_and_map() {
+    let mut a = app();
+    type_text(&mut a, "/");
+    let (screen, _) = render(&a, 100, 32);
+    for cmd in ["/login", "/logout", "/providers", "/map"] {
+        assert!(screen.contains(cmd), "missing {cmd} in palette:\n{screen}");
+    }
+
+    a.editor.clear();
+    type_text(&mut a, "/lo");
+    assert_eq!(
+        a.on_key(key(KeyCode::Enter)),
+        Some(Action::Submit("/login".into())),
+        "Enter on /lo submits /login"
+    );
+}

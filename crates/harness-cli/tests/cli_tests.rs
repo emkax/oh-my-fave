@@ -39,7 +39,7 @@ fn cli_exposes_doctor_roles_mcp_skills_and_plan_approval_lifecycle() {
     );
     let doc_json: Value = serde_json::from_slice(&doc_out.stdout).unwrap();
     assert_eq!(doc_json["roles_loaded"], 8);
-    assert_eq!(doc_json["skills_loaded"], 11);
+    assert_eq!(doc_json["skills_loaded"], 29);
     assert_eq!(doc_json["pi"]["pinned"], "0.85.1");
 
     // 2. Roles, MCP, Skills inspection

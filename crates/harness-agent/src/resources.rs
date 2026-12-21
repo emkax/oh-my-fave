@@ -13,6 +13,48 @@ pub struct Skill {
     pub description: String,
     /// Path to SKILL.md.
     pub path: PathBuf,
+    /// Optional role allowlist parsed from `skill-manifest.toml`. Empty means unrestricted.
+    pub compatible_roles: Vec<String>,
+}
+
+impl Skill {
+    pub fn is_compatible_with(&self, role: Option<&str>) -> bool {
+        match role {
+            None | Some("") | Some("none") | Some("god-mode") => true,
+            Some(r) => {
+                self.compatible_roles.is_empty() || self.compatible_roles.iter().any(|c| c == r)
+            }
+        }
+    }
+}
+
+/// Parses `compatible_roles = ["role-a", "role-b"]` from `skill-manifest.toml` without extra deps.
+fn read_manifest_roles(skill_dir: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(skill_dir.join("skill-manifest.toml")) else {
+        return Vec::new();
+    };
+    for raw in text.lines() {
+        let line = raw.trim();
+        let Some(rest) = line.strip_prefix("compatible_roles") else {
+            continue;
+        };
+        let Some(val) = rest.trim_start().strip_prefix('=') else {
+            continue;
+        };
+        let Some(inner) = val
+            .trim()
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+        else {
+            continue;
+        };
+        return inner
+            .split(',')
+            .map(|item| item.trim().trim_matches('"').trim_matches('\'').to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+    }
+    Vec::new()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -90,10 +132,12 @@ pub fn load_skills(dirs: &[PathBuf]) -> Vec<Skill> {
                 .and_then(|d| d.file_name())
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
+            let compatible_roles = p.parent().map(read_manifest_roles).unwrap_or_default();
             let skill = Skill {
                 name: get(&fm, "name").unwrap_or(folder),
                 description: get(&fm, "description").unwrap_or_else(|| first_paragraph(&body)),
                 path: p.clone(),
+                compatible_roles,
             };
             out.retain(|s| s.name != skill.name);
             out.push(skill);
@@ -247,6 +291,21 @@ mod tests {
                 ("code-review", "Project review rules")
             ]
         );
+        // Skill with skill-manifest.toml compatible_roles filters cleanly by role.
+        w(
+            p.join("skills/be-only/SKILL.md"),
+            "---\nname: be-only\ndescription: Backend skill\n---\nbody",
+        );
+        w(
+            p.join("skills/be-only/skill-manifest.toml"),
+            "name = \"be-only\"\ncompatible_roles = [\"back-end\", \"god-mode\"]\n",
+        );
+        let filtered = load_skills(&[p.join("skills")]);
+        let be = filtered.iter().find(|s| s.name == "be-only").unwrap();
+        assert!(be.is_compatible_with(Some("back-end")));
+        assert!(be.is_compatible_with(Some("god-mode")));
+        assert!(be.is_compatible_with(None));
+        assert!(!be.is_compatible_with(Some("front-end")));
         let t = load_templates(&[g.join("prompts"), p.join("prompts")]);
         assert_eq!(
             t.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(),

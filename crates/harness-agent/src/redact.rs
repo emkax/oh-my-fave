@@ -20,6 +20,15 @@ const TOKEN_PREFIXES: &[&str] = &[
     "AIza",
     "gsk_",
     "xai-",
+    "oc_sk_",
+    "cmd_",
+    "hf_",
+    "nvapi-",
+    "pplx-",
+    "fw_",
+    "csk-",
+    "tgp_v1_",
+    "vck_",
 ];
 const KEY_MARKERS: &[&str] = &[
     "API_KEY=",

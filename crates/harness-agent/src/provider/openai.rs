@@ -2,6 +2,8 @@
 //! `stream: true`). Works with OpenAI, OpenRouter, Groq, xAI, DeepSeek,
 //! Mistral, Gemini's OpenAI endpoint, Ollama, LM Studio and vLLM.
 
+use std::collections::BTreeMap;
+
 use serde_json::{Value, json};
 
 use super::sse::SseParser;
@@ -11,13 +13,18 @@ use super::{
     normalize_messages, tool_spec_json,
 };
 use crate::abort::AbortSignal;
+use crate::auth::apply_auth_headers;
 use crate::error::{AgentError, ProviderErrorKind, Result};
+use crate::model::{Api, AuthHeaderStyle, is_local_url};
 use crate::types::{AssistantMessage, Content, Message, StopReason};
 
 pub struct OpenAiProvider {
     client: reqwest::Client,
     api_key: Option<String>,
     key_env: Option<String>,
+    auth_header: AuthHeaderStyle,
+    is_oauth: bool,
+    extra_headers: BTreeMap<String, String>,
 }
 
 impl OpenAiProvider {
@@ -26,14 +33,30 @@ impl OpenAiProvider {
             client,
             api_key,
             key_env,
+            auth_header: AuthHeaderStyle::Default,
+            is_oauth: false,
+            extra_headers: BTreeMap::new(),
         }
+    }
+
+    pub fn with_auth_header(mut self, style: AuthHeaderStyle) -> Self {
+        self.auth_header = style;
+        self
+    }
+
+    pub fn with_oauth(mut self, is_oauth: bool) -> Self {
+        self.is_oauth = is_oauth;
+        self
+    }
+
+    pub fn with_extra_headers(mut self, headers: BTreeMap<String, String>) -> Self {
+        self.extra_headers = headers;
+        self
     }
 }
 
 fn is_local(base_url: &str) -> bool {
-    base_url.starts_with("http://127.0.0.1")
-        || base_url.starts_with("http://localhost")
-        || base_url.starts_with("http://[::1]")
+    is_local_url(base_url)
 }
 
 fn user_content(content: &[Content]) -> Value {
@@ -254,12 +277,21 @@ impl Provider for OpenAiProvider {
             );
             let mut builder = self.client.post(url).json(&build_body(&req));
             if let Some(k) = key {
-                builder = builder.bearer_auth(k);
+                builder = apply_auth_headers(
+                    builder,
+                    Api::OpenAiCompletions,
+                    self.auth_header,
+                    self.is_oauth,
+                    &k,
+                );
             }
-            if req.model.provider == "openrouter" {
+            if req.model.provider == "openrouter" && !self.extra_headers.contains_key("X-Title") {
                 builder = builder
                     .header("X-Title", "OhMyFAVE")
                     .header("HTTP-Referer", "https://github.com/emkax/oh-my-fave");
+            }
+            for (k, v) in &self.extra_headers {
+                builder = builder.header(k.as_str(), v.as_str());
             }
             let resp = tokio::select! {
                 r = builder.send() => r.map_err(network_error)?,

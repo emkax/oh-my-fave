@@ -286,6 +286,18 @@ pub struct SlashCommandEntry {
 
 pub const SLASH_COMMANDS: &[SlashCommandEntry] = &[
     SlashCommandEntry {
+        command: "/login",
+        description: "Connect an LLM provider (API key, OAuth, free tier, or import)",
+    },
+    SlashCommandEntry {
+        command: "/logout",
+        description: "Disconnect a saved LLM provider from auth.json",
+    },
+    SlashCommandEntry {
+        command: "/providers",
+        description: "Show connected LLM providers and status",
+    },
+    SlashCommandEntry {
         command: "/approve",
         description: "Record scoped operator approval for active plan/operation",
     },

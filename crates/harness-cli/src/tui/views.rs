@@ -1266,6 +1266,7 @@ fn draw_doctor_tab(frame: &mut Frame<'_>, area: Rect, state: &TuiState) {
          Loaded Skills:      {}\n\
          GITHUB_TOKEN set:   {}\n\
          LLM Key set:        {}\n\
+         Providers ({}/{}):  {}\n\
          Event Recovery:     {:?} (deduped={}, gaps={})\n\n\
          Durable State Dir:  {}\n\
          Fail-Closed Rule:   Unverified host environments cannot execute live external writes.",
@@ -1299,6 +1300,13 @@ fn draw_doctor_tab(frame: &mut Frame<'_>, area: Rect, state: &TuiState) {
         d.skills_count,
         d.github_token_present,
         d.llm_key_present,
+        d.connected_providers.len(),
+        d.providers_total,
+        if d.connected_providers.is_empty() {
+            "none (run /login)".to_string()
+        } else {
+            d.connected_providers.join(", ")
+        },
         state.read_model.recovery,
         state.read_model.deduped_events,
         state.read_model.sequence_gaps,

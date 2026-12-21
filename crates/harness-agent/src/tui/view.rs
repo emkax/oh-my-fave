@@ -8,7 +8,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Padding, Paragraph};
 
 use super::app::{
-    App, Item, ItemKind, NoticeLevel, PendingApproval, Picker, ToolItem, ToolStatus, fmt_tokens,
+    App, Item, ItemKind, LoginModal, LoginModalKind, NoticeLevel, PendingApproval, Picker,
+    ToolItem, ToolStatus, fmt_tokens,
 };
 use super::markdown::{self, hard_wrap, width, wrap};
 use super::theme::{SPINNER, bold, fg, mode_color, pill, role_color, theme, tool_color};
@@ -678,13 +679,13 @@ fn welcome_body(app: &App, w: usize, with_logo: bool) -> Vec<Line<'static>> {
         ),
     ]));
     lines.push(Line::from(Span::styled(
-        "  /help commands · Shift+Tab mode · Ctrl+L model · Ctrl+T thinking · Esc stop",
+        "  /login connect · /help commands · Shift+Tab mode · Ctrl+L model · Ctrl+T thinking",
         fg(t.faint),
     )));
     if hd.offline_model {
         lines.push(Line::default());
         lines.extend(wrap(
-            vec![Span::styled("No API key found, so the offline scripted model is active. Set ANTHROPIC_API_KEY (or another provider key) or pass --model.", fg(t.warn))],
+            vec![Span::styled("No API key found, so the scripted model is active. Run /login, set ANTHROPIC_API_KEY (or another key), or pass --model.", fg(t.warn))],
             w.min(100),
             vec![Span::styled("⚠ ", bold(t.warn))],
             vec![Span::raw("  ")],
@@ -1158,6 +1159,105 @@ fn draw_picker(f: &mut Frame, area: Rect, p: &Picker) {
     f.render_widget(Paragraph::new(lines).block(block), rect);
 }
 
+fn draw_login_modal(f: &mut Frame, area: Rect, m: &LoginModal) {
+    let t = theme();
+    let w = area.width.saturating_sub(6).min(86);
+    let iw = w.saturating_sub(4) as usize;
+    let mut lines = Vec::new();
+    match &m.kind {
+        LoginModalKind::ApiKey {
+            provider,
+            key_url,
+            env_var,
+            ..
+        } => {
+            lines.push(Line::from(vec![
+                Span::styled("provider  ", fg(t.faint)),
+                Span::styled(provider.clone(), bold(t.text)),
+            ]));
+            if let Some(env) = env_var {
+                lines.push(Line::from(vec![
+                    Span::styled("env var   ", fg(t.faint)),
+                    Span::styled(env.clone(), fg(t.muted)),
+                ]));
+            }
+            if let Some(url) = key_url {
+                lines.push(Line::from(vec![
+                    Span::styled("get key   ", fg(t.faint)),
+                    Span::styled(fit(url, iw.saturating_sub(10)), fg(t.cyan)),
+                ]));
+            }
+            lines.push(Line::default());
+        }
+        LoginModalKind::CustomProvider {
+            step,
+            name,
+            base_url,
+            ..
+        } => {
+            if *step > 0 {
+                lines.push(Line::from(vec![
+                    Span::styled("id   ", fg(t.faint)),
+                    Span::styled(name.clone(), fg(t.text)),
+                ]));
+            }
+            if *step > 1 {
+                lines.push(Line::from(vec![
+                    Span::styled("url  ", fg(t.faint)),
+                    Span::styled(fit(base_url, iw.saturating_sub(6)), fg(t.cyan)),
+                ]));
+            }
+            if *step > 0 {
+                lines.push(Line::default());
+            }
+        }
+        LoginModalKind::PkceManualCode { auth_url, .. } => {
+            lines.extend(hard_wrap(
+                auth_url,
+                fg(t.cyan),
+                iw,
+                vec![Span::styled("url  ", fg(t.faint))],
+                vec![Span::raw("     ")],
+            ));
+            lines.push(Line::default());
+        }
+    }
+    lines.push(Line::from(Span::styled(
+        m.prompt_label().to_string(),
+        fg(t.muted),
+    )));
+    let shown = if m.masked && !m.show_secret {
+        "•".repeat(m.input.chars().count())
+    } else {
+        m.input.clone()
+    };
+    let shown = fit(&shown, iw.saturating_sub(4));
+    lines.push(Line::from(vec![
+        Span::styled("› ", bold(t.accent)),
+        Span::styled(shown, fg(t.text)),
+        Span::styled("▏", fg(t.accent)),
+    ]));
+    lines.push(Line::default());
+    let hints = if m.masked {
+        " Enter save · Tab show/hide · Esc cancel "
+    } else {
+        " Enter next · Esc cancel "
+    };
+    let h = (lines.len() as u16 + 2).min(area.height);
+    let rect = centered(area, w, h);
+    f.render_widget(Clear, rect);
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(fg(t.accent))
+        .title(Line::from(Span::styled(
+            format!(" {} ", m.title()),
+            bold(t.accent),
+        )))
+        .title_bottom(Line::from(Span::styled(hints, fg(t.faint))).right_aligned())
+        .padding(Padding::horizontal(1));
+    f.render_widget(Paragraph::new(lines).block(block), rect);
+}
+
 /// Draws the whole screen.
 pub fn draw(f: &mut Frame, app: &App) {
     let area = f.area();
@@ -1195,6 +1295,10 @@ pub fn draw(f: &mut Frame, app: &App) {
     let mut overlay = false;
     if let Some(p) = &app.picker {
         draw_picker(f, area, p);
+        overlay = true;
+    }
+    if let Some(m) = &app.login_modal {
+        draw_login_modal(f, area, m);
         overlay = true;
     }
     if let Some(a) = app.current_approval() {

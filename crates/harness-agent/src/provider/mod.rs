@@ -98,17 +98,38 @@ pub fn create_provider(
     api_key: Option<String>,
     missing_key_env: Option<String>,
 ) -> Result<Arc<dyn Provider>> {
+    create_provider_with_options(
+        model,
+        api_key,
+        missing_key_env,
+        crate::model::AuthHeaderStyle::Default,
+        false,
+        std::collections::BTreeMap::new(),
+    )
+}
+
+/// Builds the provider with explicit authentication header style, OAuth flag, and extra headers.
+pub fn create_provider_with_options(
+    model: &ModelInfo,
+    api_key: Option<String>,
+    missing_key_env: Option<String>,
+    auth_header: crate::model::AuthHeaderStyle,
+    is_oauth: bool,
+    extra_headers: std::collections::BTreeMap<String, String>,
+) -> Result<Arc<dyn Provider>> {
     Ok(match model.api {
-        Api::AnthropicMessages => Arc::new(anthropic::AnthropicProvider::new(
-            http_client()?,
-            api_key,
-            missing_key_env,
-        )),
-        Api::OpenAiCompletions => Arc::new(openai::OpenAiProvider::new(
-            http_client()?,
-            api_key,
-            missing_key_env,
-        )),
+        Api::AnthropicMessages => Arc::new(
+            anthropic::AnthropicProvider::new(http_client()?, api_key, missing_key_env)
+                .with_auth_header(auth_header)
+                .with_oauth(is_oauth)
+                .with_extra_headers(extra_headers),
+        ),
+        Api::OpenAiCompletions => Arc::new(
+            openai::OpenAiProvider::new(http_client()?, api_key, missing_key_env)
+                .with_auth_header(auth_header)
+                .with_oauth(is_oauth)
+                .with_extra_headers(extra_headers),
+        ),
         Api::Scripted => Arc::new(scripted::ScriptedProvider::from_env()?),
     })
 }

@@ -188,29 +188,13 @@ impl Settings {
     }
 }
 
-/// API key for a provider: provider env var, then `auth.json`
-/// (`{"anthropic": {"type": "api_key", "key": "..."}}` or `{"anthropic": "..."}`).
+/// API key or OAuth token for a provider: primary env var, alt env vars, then `auth.json`.
 pub fn resolve_api_key(
     registry: &ModelRegistry,
     provider: &str,
     agent_dir: &Path,
 ) -> Option<String> {
-    let env_name = registry
-        .provider(provider)
-        .and_then(|p| p.api_key_env.clone());
-    if let Some(name) = &env_name
-        && let Ok(v) = std::env::var(name)
-        && !v.trim().is_empty()
-    {
-        return Some(v.trim().to_string());
-    }
-    let text = std::fs::read_to_string(agent_dir.join("auth.json")).ok()?;
-    let auth: Value = serde_json::from_str(&text).ok()?;
-    match auth.get(provider)? {
-        Value::String(s) => Some(s.clone()),
-        Value::Object(o) => o.get("key").and_then(Value::as_str).map(String::from),
-        _ => None,
-    }
+    crate::auth::resolve_auth(registry, provider, agent_dir).secret
 }
 
 /// Names of every provider key variable, so tools can strip them from child processes.
@@ -218,7 +202,7 @@ pub fn secret_env_names(registry: &ModelRegistry) -> Vec<String> {
     let mut names: Vec<String> = registry
         .providers()
         .iter()
-        .filter_map(|p| p.api_key_env.clone())
+        .flat_map(|p| p.all_api_key_envs().into_iter().map(String::from))
         .collect();
     names.extend(
         [

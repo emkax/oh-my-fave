@@ -194,6 +194,11 @@ async fn handle(sh: Arc<Shared>, cmd: Value) -> Option<tokio::task::JoinHandle<(
         "set_permission_mode",
         "get_available_models",
         "get_available_thinking_levels",
+        "get_providers",
+        "set_provider_auth",
+        "logout_provider",
+        "import_provider_auth",
+        "test_provider",
         "get_commands",
         "get_last_assistant_text",
         "bash",
@@ -397,6 +402,125 @@ async fn handle(sh: Arc<Shared>, cmd: Value) -> Option<tokio::task::JoinHandle<(
         "get_available_models" => {
             let models = sh.rt.lock().await.registry.models().to_vec();
             write_line(&sh.out, &reply(Ok(Some(json!({"models": models}))))).await;
+            None
+        }
+        "get_providers" => {
+            let rt = sh.rt.lock().await;
+            let statuses = crate::auth::provider_statuses(&rt.registry, &rt.agent_dir);
+            drop(rt);
+            write_line(&sh.out, &reply(Ok(Some(json!({"providers": statuses}))))).await;
+            None
+        }
+        "set_provider_auth" => {
+            let provider = cmd["provider"].as_str().unwrap_or("").trim().to_string();
+            let api_key = cmd["apiKey"]
+                .as_str()
+                .or_else(|| cmd["key"].as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let mut rt = sh.rt.lock().await;
+            let r = (|| -> Result<Option<Value>, String> {
+                if provider.is_empty() || api_key.is_empty() {
+                    return Err("provider and apiKey are required".into());
+                }
+                let p = rt
+                    .registry
+                    .provider(&provider)
+                    .ok_or_else(|| format!("unknown provider '{provider}'"))?
+                    .clone();
+                let mut store =
+                    crate::auth::AuthStore::load(&rt.agent_dir).map_err(|e| e.to_string())?;
+                store.set_api_key(&p.name, &api_key, None);
+                store.save(&rt.agent_dir).map_err(|e| e.to_string())?;
+                let switched = rt
+                    .refresh_auth_and_registry(Some(&p.name))
+                    .map_err(|e| e.to_string())?;
+                Ok(Some(json!({
+                    "provider": p.name,
+                    "connected": true,
+                    "maskedKey": crate::auth::mask_secret(&api_key),
+                    "switchedModel": switched,
+                })))
+            })();
+            drop(rt);
+            write_line(&sh.out, &reply(r)).await;
+            None
+        }
+        "logout_provider" => {
+            let provider = cmd["provider"].as_str().unwrap_or("").trim().to_string();
+            let mut rt = sh.rt.lock().await;
+            let r = (|| -> Result<Option<Value>, String> {
+                let mut store =
+                    crate::auth::AuthStore::load(&rt.agent_dir).map_err(|e| e.to_string())?;
+                let removed = if provider == "all" {
+                    let n = store.clear_all();
+                    n > 0
+                } else {
+                    let canon = rt
+                        .registry
+                        .canonical_provider_name(&provider)
+                        .unwrap_or(&provider)
+                        .to_string();
+                    store.remove(&canon) || store.remove(&provider)
+                };
+                if removed {
+                    store.save(&rt.agent_dir).map_err(|e| e.to_string())?;
+                    rt.refresh_auth_and_registry(None)
+                        .map_err(|e| e.to_string())?;
+                }
+                Ok(Some(json!({"provider": provider, "removed": removed})))
+            })();
+            drop(rt);
+            write_line(&sh.out, &reply(r)).await;
+            None
+        }
+        "import_provider_auth" => {
+            let filter = cmd["provider"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            let mut rt = sh.rt.lock().await;
+            let home = crate::settings::home_dir();
+            let r = (|| -> Result<Option<Value>, String> {
+                let report = crate::auth::import_external_credentials(
+                    &home,
+                    &rt.agent_dir,
+                    &rt.registry,
+                    filter.as_deref(),
+                )
+                .map_err(|e| e.to_string())?;
+                let first = report.imported.first().map(|c| c.provider.clone());
+                let switched = rt
+                    .refresh_auth_and_registry(first.as_deref())
+                    .map_err(|e| e.to_string())?;
+                Ok(Some(json!({
+                    "imported": report.imported,
+                    "skipped": report.skipped,
+                    "switchedModel": switched,
+                })))
+            })();
+            drop(rt);
+            write_line(&sh.out, &reply(r)).await;
+            None
+        }
+        "test_provider" => {
+            let provider = cmd["provider"].as_str().unwrap_or("").trim().to_string();
+            let (reg, agent_dir) = {
+                let rt = sh.rt.lock().await;
+                (rt.registry.clone(), rt.agent_dir.clone())
+            };
+            let r = match crate::provider::http_client() {
+                Ok(client) => {
+                    crate::auth::test_provider_connection(&client, &reg, &provider, &agent_dir)
+                        .await
+                        .map(|res| Some(json!(res)))
+                        .map_err(|e| e.to_string())
+                }
+                Err(e) => Err(e.to_string()),
+            };
+            write_line(&sh.out, &reply(r)).await;
             None
         }
         "set_model" => {

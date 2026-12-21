@@ -32,7 +32,9 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use tokio::sync::mpsc;
 
-use self::app::{Action, App, NoticeLevel, PickItem, Picker, PickerKind};
+use self::app::{
+    Action, App, LoginModal, LoginModalKind, NoticeLevel, PickItem, Picker, PickerKind,
+};
 use crate::abort::AbortSignal;
 use crate::agent::{AgentEvent, ApprovalSender};
 use crate::model::ThinkingLevel;
@@ -319,6 +321,374 @@ async fn run_prompt(
     quit
 }
 
+fn login_provider_picker(rt: &Runtime) -> Picker {
+    let statuses = crate::auth::provider_statuses(&rt.registry, &rt.agent_dir);
+    let mut items: Vec<PickItem> = statuses
+        .into_iter()
+        .map(|s| {
+            let dot = if s.connected { "●" } else { "○" };
+            let status = match (&s.masked_key, &s.source) {
+                (Some(masked), crate::auth::AuthSource::Env(v)) => format!("env:{v} ({masked})"),
+                (Some(masked), crate::auth::AuthSource::AuthFileApiKey) => {
+                    format!("saved ({masked})")
+                }
+                (Some(masked), crate::auth::AuthSource::AuthFileOAuth { expired: false }) => {
+                    format!("oauth ({masked})")
+                }
+                (Some(masked), crate::auth::AuthSource::AuthFileOAuth { expired: true }) => {
+                    format!("oauth expired ({masked})")
+                }
+                (_, crate::auth::AuthSource::LocalNoAuth) => "local".into(),
+                _ => s.env_var.clone().unwrap_or_else(|| "API key".into()),
+            };
+            let aliases = if s.aliases.is_empty() {
+                String::new()
+            } else {
+                format!(" [{}]", s.aliases.join(","))
+            };
+            PickItem {
+                label: format!("{dot} {} ({})", s.display_name, s.provider),
+                detail: format!("{} · {status}{aliases}", s.category.label()),
+                value: s.provider,
+            }
+        })
+        .collect();
+    items.push(PickItem {
+        label: "⇄ Import from local CLIs".into(),
+        detail: "Pi, OpenCode, Command Code, Codex, GitHub Copilot".into(),
+        value: "__import__".into(),
+    });
+    items.push(PickItem {
+        label: "+ Add custom provider".into(),
+        detail: "Any OpenAI- or Anthropic-compatible base URL".into(),
+        value: "__custom__".into(),
+    });
+    Picker::new(
+        PickerKind::LoginProvider,
+        "Connect a provider (/login)",
+        items,
+        None,
+    )
+}
+
+fn login_method_picker(rt: &Runtime, provider: &str) -> Option<Picker> {
+    let info = rt.registry.provider(provider)?;
+    if info.login_methods.len() <= 1 {
+        return None;
+    }
+    let items: Vec<PickItem> = info
+        .login_methods
+        .iter()
+        .map(|m| PickItem {
+            label: m.label().into(),
+            detail: match m {
+                crate::model::LoginMethod::ApiKey => info
+                    .key_url
+                    .clone()
+                    .unwrap_or_else(|| "Paste your API key".into()),
+                crate::model::LoginMethod::OAuthDevice => {
+                    "Authenticate in browser with device code".into()
+                }
+                crate::model::LoginMethod::OAuthPkce => "Sign in via browser OAuth 2.0 PKCE".into(),
+                crate::model::LoginMethod::PublicFree => "Use public free-tier token".into(),
+                crate::model::LoginMethod::ExternalImport => {
+                    "Import credential if installed locally".into()
+                }
+                crate::model::LoginMethod::LocalNoAuth => info.base_url.clone(),
+            },
+            value: format!("{}::{}", info.name, m.as_str()),
+        })
+        .collect();
+    Some(Picker::new(
+        PickerKind::LoginMethod,
+        format!("How to connect {}", info.display()),
+        items,
+        None,
+    ))
+}
+
+fn logout_provider_picker(rt: &Runtime) -> Option<Picker> {
+    let store = crate::auth::AuthStore::load(&rt.agent_dir).ok()?;
+    if store.entries.is_empty() {
+        return None;
+    }
+    let mut items: Vec<PickItem> = store
+        .entries
+        .iter()
+        .map(|(k, v)| {
+            let masked = v
+                .effective_secret()
+                .map(crate::auth::mask_secret)
+                .unwrap_or_default();
+            PickItem {
+                label: k.clone(),
+                detail: format!(
+                    "{} ({masked})",
+                    if v.is_oauth() { "oauth" } else { "api_key" }
+                ),
+                value: k.clone(),
+            }
+        })
+        .collect();
+    items.push(PickItem {
+        label: "All saved logins".into(),
+        detail: "Clear every entry from auth.json".into(),
+        value: "all".into(),
+    });
+    Some(Picker::new(
+        PickerKind::LogoutProvider,
+        "Disconnect a provider (/logout)",
+        items,
+        None,
+    ))
+}
+
+fn open_api_key_modal(app: &mut App, rt: &Runtime, provider: &str) {
+    if let Some(info) = rt.registry.provider(provider) {
+        app.login_modal = Some(LoginModal::api_key(
+            info.name.clone(),
+            info.display().to_string(),
+            info.key_url.clone(),
+            info.api_key_env.clone(),
+        ));
+    }
+}
+
+async fn run_github_copilot_device_login(app: &mut App, rt: &mut Runtime, cx: &mut Ctx<'_>) {
+    let Ok(client) = crate::provider::http_client() else {
+        app.notice(NoticeLevel::Error, "Failed to build HTTP client");
+        return;
+    };
+    let cfg = crate::auth::DeviceFlowConfig::github_copilot();
+    let auth = match crate::auth::start_device_flow(&client, &cfg).await {
+        Ok(a) => a,
+        Err(e) => {
+            app.notice(NoticeLevel::Error, e.to_string());
+            return;
+        }
+    };
+    crate::auth::open_browser(&auth.verification_uri);
+    app.notice(
+        NoticeLevel::Info,
+        format!(
+            "GitHub Copilot login: open {} and enter code {} (Esc to cancel)",
+            auth.verification_uri, auth.user_code
+        ),
+    );
+    cx.draw(app);
+
+    let abort = AbortSignal::new();
+    let poll = crate::auth::poll_device_flow(&client, &cfg, &auth, &abort);
+    tokio::pin!(poll);
+    let entry = loop {
+        tokio::select! {
+            res = &mut poll => break res,
+            Some(ev) = cx.input.recv() => {
+                if let Event::Key(k) = ev
+                    && k.kind != KeyEventKind::Release
+                    && k.code == crossterm::event::KeyCode::Esc
+                {
+                    abort.abort();
+                }
+            }
+            _ = cx.tick.tick() => {
+                app.tick();
+                cx.draw(app);
+            }
+        }
+    };
+    match entry {
+        Ok(mut e) => {
+            if let crate::auth::AuthEntry::OAuth {
+                ref access,
+                ref mut session_token,
+                ref mut session_expires,
+                ..
+            } = e
+                && let Ok((st, exp)) = crate::auth::exchange_github_copilot_token(
+                    &client,
+                    access,
+                    crate::auth::GITHUB_COPILOT_TOKEN_EXCHANGE_URL,
+                )
+                .await
+            {
+                *session_token = Some(st);
+                *session_expires = Some(exp);
+            }
+            if let Ok(mut store) = crate::auth::AuthStore::load(&rt.agent_dir) {
+                store.set_oauth("github-copilot", e);
+                if let Err(err) = store.save(&rt.agent_dir) {
+                    app.notice(NoticeLevel::Error, err.to_string());
+                    return;
+                }
+            }
+            let switched = rt
+                .refresh_auth_and_registry(Some("github-copilot"))
+                .ok()
+                .flatten();
+            app.sync(rt);
+            app.notice(
+                NoticeLevel::Info,
+                format!(
+                    "Connected GitHub Copilot via OAuth.{}",
+                    switched
+                        .map(|m| format!(" Active model switched to {m}."))
+                        .unwrap_or_default()
+                ),
+            );
+        }
+        Err(crate::error::AgentError::Aborted) => {
+            app.notice(NoticeLevel::Warn, "GitHub Copilot login cancelled.");
+        }
+        Err(err) => {
+            app.notice(NoticeLevel::Error, err.to_string());
+        }
+    }
+}
+
+async fn run_pkce_login(app: &mut App, rt: &mut Runtime, provider: &str, cx: &mut Ctx<'_>) {
+    let cfg = crate::auth::PkceFlowConfig::openai_codex();
+    let pkce = crate::auth::PkceChallenge::generate();
+    let (listener, redirect_uri) =
+        match crate::auth::bind_callback_listener(Some(1455), &cfg.redirect_path).await {
+            Ok(x) => x,
+            Err(_) => match crate::auth::bind_callback_listener(None, &cfg.redirect_path).await {
+                Ok(x) => x,
+                Err(e) => {
+                    app.notice(NoticeLevel::Error, e.to_string());
+                    return;
+                }
+            },
+        };
+    let auth_url = crate::auth::build_pkce_authorize_url(&cfg, &pkce, &redirect_uri);
+    crate::auth::open_browser(&auth_url);
+    app.notice(
+        NoticeLevel::Info,
+        format!("Opening browser for {provider} OAuth login: {auth_url} (Esc to cancel)"),
+    );
+    cx.draw(app);
+
+    let abort = AbortSignal::new();
+    let wait = crate::auth::wait_for_pkce_callback(
+        listener,
+        &pkce.state,
+        Duration::from_secs(180),
+        &abort,
+    );
+    tokio::pin!(wait);
+    let code = loop {
+        tokio::select! {
+            res = &mut wait => break res,
+            Some(ev) = cx.input.recv() => {
+                if let Event::Key(k) = ev
+                    && k.kind != KeyEventKind::Release
+                    && k.code == crossterm::event::KeyCode::Esc
+                {
+                    abort.abort();
+                }
+            }
+            _ = cx.tick.tick() => {
+                app.tick();
+                cx.draw(app);
+            }
+        }
+    };
+    let code = match code {
+        Ok(c) => c,
+        Err(crate::error::AgentError::Aborted) => {
+            app.notice(
+                NoticeLevel::Warn,
+                format!("{provider} OAuth login cancelled."),
+            );
+            return;
+        }
+        Err(e) => {
+            app.notice(NoticeLevel::Error, e.to_string());
+            return;
+        }
+    };
+    let Ok(client) = crate::provider::http_client() else {
+        app.notice(NoticeLevel::Error, "Failed to build HTTP client");
+        return;
+    };
+    match crate::auth::exchange_pkce_code(&client, &cfg, &code, &pkce.verifier, &redirect_uri).await
+    {
+        Ok(entry) => {
+            if let Ok(mut store) = crate::auth::AuthStore::load(&rt.agent_dir) {
+                store.set_oauth(provider, entry);
+                if let Err(err) = store.save(&rt.agent_dir) {
+                    app.notice(NoticeLevel::Error, err.to_string());
+                    return;
+                }
+            }
+            let switched = rt.refresh_auth_and_registry(Some(provider)).ok().flatten();
+            app.sync(rt);
+            app.notice(
+                NoticeLevel::Info,
+                format!(
+                    "Connected {provider} via OAuth PKCE.{}",
+                    switched
+                        .map(|m| format!(" Active model switched to {m}."))
+                        .unwrap_or_default()
+                ),
+            );
+        }
+        Err(e) => app.notice(NoticeLevel::Error, e.to_string()),
+    }
+}
+
+fn finish_login_provider_selection(app: &mut App, rt: &mut Runtime, provider: &str) {
+    match provider {
+        "__import__" => {
+            let home = crate::settings::home_dir();
+            match crate::auth::import_external_credentials(&home, &rt.agent_dir, &rt.registry, None)
+            {
+                Ok(report) => {
+                    let first = report.imported.first().map(|c| c.provider.clone());
+                    let switched = rt
+                        .refresh_auth_and_registry(first.as_deref())
+                        .ok()
+                        .flatten();
+                    app.sync(rt);
+                    if report.imported.is_empty() {
+                        app.notice(
+                            NoticeLevel::Warn,
+                            "No external CLI credentials found (Pi, OpenCode, Command Code, Codex, Copilot).",
+                        );
+                    } else {
+                        let summary: Vec<String> = report
+                            .imported
+                            .iter()
+                            .map(|c| format!("{} ({})", c.provider, c.source_name))
+                            .collect();
+                        app.notice(
+                            NoticeLevel::Info,
+                            format!(
+                                "Imported {}{}",
+                                summary.join(", "),
+                                switched
+                                    .map(|m| format!(" · active model: {m}"))
+                                    .unwrap_or_default()
+                            ),
+                        );
+                    }
+                }
+                Err(e) => app.notice(NoticeLevel::Error, e.to_string()),
+            }
+        }
+        "__custom__" => {
+            app.login_modal = Some(LoginModal::custom_provider());
+        }
+        other => {
+            if let Some(picker) = login_method_picker(rt, other) {
+                app.picker = Some(picker);
+            } else {
+                open_api_key_modal(app, rt, other);
+            }
+        }
+    }
+}
+
 /// Handles one submitted line: TUI-only commands, runtime slash commands, or a prompt.
 async fn submit(text: String, app: &mut App, rt: &mut Runtime, cx: &mut Ctx<'_>) -> bool {
     let trimmed = text.trim().to_string();
@@ -330,6 +700,30 @@ async fn submit(text: String, app: &mut App, rt: &mut Runtime, cx: &mut Ctx<'_>)
         match (name, args.is_empty()) {
             ("model", true) => {
                 app.picker = Some(model_picker(rt));
+                return false;
+            }
+            ("login" | "connect", true) => {
+                app.picker = Some(login_provider_picker(rt));
+                return false;
+            }
+            ("login" | "connect", false)
+                if !args.contains(char::is_whitespace) && !args.eq_ignore_ascii_case("import") =>
+            {
+                if rt.registry.provider(args).is_some() {
+                    finish_login_provider_selection(app, rt, args);
+                } else {
+                    app.notice(
+                        NoticeLevel::Error,
+                        format!("Unknown provider '{args}'. Run /login to pick from available providers."),
+                    );
+                }
+                return false;
+            }
+            ("logout", true) => {
+                match logout_provider_picker(rt) {
+                    Some(p) => app.picker = Some(p),
+                    None => app.notice(NoticeLevel::Info, "No saved provider logins in auth.json."),
+                }
                 return false;
             }
             ("resume", true) => {
@@ -437,6 +831,162 @@ async fn perform(action: Action, app: &mut App, rt: &mut Runtime, cx: &mut Ctx<'
                     app.set_hint(format!("Mode {}: {}", m.as_str(), m.describe()));
                 }
             }
+            PickerKind::LoginProvider => finish_login_provider_selection(app, rt, &v),
+            PickerKind::LoginMethod => {
+                if let Some((provider, method)) = v.split_once("::") {
+                    match method {
+                        "api-key" => open_api_key_modal(app, rt, provider),
+                        "oauth-device" => run_github_copilot_device_login(app, rt, cx).await,
+                        "oauth-pkce" => run_pkce_login(app, rt, provider, cx).await,
+                        "public" => {
+                            let cmd = format!("/login {provider} public");
+                            match rt.run_command(&cmd, &AbortSignal::new()).await {
+                                Ok(CommandResult::Info(s)) => {
+                                    app.sync(rt);
+                                    app.notice(NoticeLevel::Info, s);
+                                }
+                                Err(e) => app.notice(NoticeLevel::Error, e.to_string()),
+                                _ => {}
+                            }
+                        }
+                        "import" => {
+                            let home = crate::settings::home_dir();
+                            match crate::auth::import_external_credentials(
+                                &home,
+                                &rt.agent_dir,
+                                &rt.registry,
+                                Some(provider),
+                            ) {
+                                Ok(report) if !report.imported.is_empty() => {
+                                    let switched =
+                                        rt.refresh_auth_and_registry(Some(provider)).ok().flatten();
+                                    app.sync(rt);
+                                    app.notice(
+                                        NoticeLevel::Info,
+                                        format!(
+                                            "Imported {provider} ({}) from {}.{}",
+                                            report.imported[0].masked_key,
+                                            report.imported[0].source_name,
+                                            switched
+                                                .map(|m| format!(" Active model: {m}"))
+                                                .unwrap_or_default()
+                                        ),
+                                    );
+                                }
+                                Ok(_) => app.notice(
+                                    NoticeLevel::Warn,
+                                    format!("No local CLI credential found for {provider}."),
+                                ),
+                                Err(e) => app.notice(NoticeLevel::Error, e.to_string()),
+                            }
+                        }
+                        "local" => {
+                            if let Some(m) = rt.registry.default_model_for_provider(provider) {
+                                let spec = format!("{}/{}", m.provider, m.id);
+                                match rt.set_model(&spec) {
+                                    Ok(()) => {
+                                        app.sync(rt);
+                                        app.notice(
+                                            NoticeLevel::Info,
+                                            format!("Switched to local model {spec}"),
+                                        );
+                                    }
+                                    Err(e) => app.notice(NoticeLevel::Error, e.to_string()),
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            PickerKind::LogoutProvider => {
+                let cmd = format!("/logout {v}");
+                match rt.run_command(&cmd, &AbortSignal::new()).await {
+                    Ok(CommandResult::Info(s)) => {
+                        app.sync(rt);
+                        app.notice(NoticeLevel::Info, s);
+                    }
+                    Err(e) => app.notice(NoticeLevel::Error, e.to_string()),
+                    _ => {}
+                }
+            }
+        },
+        Action::SubmitLogin(modal) => match modal.kind {
+            LoginModalKind::ApiKey { provider, .. } => {
+                let key = modal.input.trim();
+                if key.is_empty() {
+                    app.notice(NoticeLevel::Warn, "API key was empty; cancelled.");
+                    return false;
+                }
+                let cmd = format!("/login {provider} {key}");
+                match rt.run_command(&cmd, &AbortSignal::new()).await {
+                    Ok(CommandResult::Info(s)) => {
+                        app.sync(rt);
+                        app.notice(NoticeLevel::Info, s);
+                    }
+                    Err(e) => app.notice(NoticeLevel::Error, e.to_string()),
+                    _ => {}
+                }
+            }
+            LoginModalKind::CustomProvider {
+                name,
+                base_url,
+                api,
+                model,
+                api_key,
+                ..
+            } => {
+                let parsed_api = match crate::model::Api::parse(&api) {
+                    Ok(a) => a,
+                    Err(e) => {
+                        app.notice(NoticeLevel::Error, e.to_string());
+                        return false;
+                    }
+                };
+                let spec = crate::model::CustomProviderSpec {
+                    name: name.clone(),
+                    display_name: Some(name.clone()),
+                    base_url,
+                    api: parsed_api,
+                    api_key_env: None,
+                    default_model: (!model.trim().is_empty()).then_some(model),
+                    auth_header: crate::model::AuthHeaderStyle::Default,
+                    headers: std::collections::BTreeMap::new(),
+                    context_window: None,
+                    max_tokens: None,
+                };
+                if let Err(e) =
+                    crate::model::ModelRegistry::save_custom_provider(&rt.agent_dir, &spec)
+                {
+                    app.notice(NoticeLevel::Error, e.to_string());
+                    return false;
+                }
+                if !api_key.trim().is_empty()
+                    && let Ok(mut store) = crate::auth::AuthStore::load(&rt.agent_dir)
+                {
+                    store.set_api_key(&spec.name, api_key.trim(), None);
+                    if let Err(e) = store.save(&rt.agent_dir) {
+                        app.notice(NoticeLevel::Error, e.to_string());
+                        return false;
+                    }
+                }
+                let switched = rt
+                    .refresh_auth_and_registry(Some(&spec.name))
+                    .ok()
+                    .flatten();
+                app.sync(rt);
+                app.notice(
+                    NoticeLevel::Info,
+                    format!(
+                        "Saved custom provider '{}'.{}",
+                        spec.name,
+                        switched
+                            .map(|m| format!(" Active model switched to {m}."))
+                            .unwrap_or_default()
+                    ),
+                );
+            }
+            LoginModalKind::PkceManualCode { .. } => {}
         },
         Action::Submit(text) => return submit(text, app, rt, cx).await,
     }

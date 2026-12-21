@@ -2,6 +2,8 @@
 //! extended thinking and prompt caching on the system prompt, tools and
 //! the last user turn.
 
+use std::collections::BTreeMap;
+
 use serde_json::{Value, json};
 
 use super::sse::SseParser;
@@ -11,13 +13,18 @@ use super::{
     normalize_messages,
 };
 use crate::abort::AbortSignal;
+use crate::auth::apply_auth_headers;
 use crate::error::{AgentError, ProviderErrorKind, Result};
+use crate::model::{Api, AuthHeaderStyle};
 use crate::types::{AssistantMessage, Content, Message, StopReason};
 
 pub struct AnthropicProvider {
     client: reqwest::Client,
     api_key: Option<String>,
     key_env: Option<String>,
+    auth_header: AuthHeaderStyle,
+    is_oauth: bool,
+    extra_headers: BTreeMap<String, String>,
 }
 
 impl AnthropicProvider {
@@ -26,7 +33,25 @@ impl AnthropicProvider {
             client,
             api_key,
             key_env,
+            auth_header: AuthHeaderStyle::Default,
+            is_oauth: false,
+            extra_headers: BTreeMap::new(),
         }
+    }
+
+    pub fn with_auth_header(mut self, style: AuthHeaderStyle) -> Self {
+        self.auth_header = style;
+        self
+    }
+
+    pub fn with_oauth(mut self, is_oauth: bool) -> Self {
+        self.is_oauth = is_oauth;
+        self
+    }
+
+    pub fn with_extra_headers(mut self, headers: BTreeMap<String, String>) -> Self {
+        self.extra_headers = headers;
+        self
     }
 }
 
@@ -242,14 +267,23 @@ impl Provider for AnthropicProvider {
                 .clone()
                 .ok_or_else(|| missing_key_error(&req.model.provider, self.key_env.as_deref()))?;
             let url = format!("{}/v1/messages", req.model.base_url.trim_end_matches('/'));
-            let send = self
+            let mut builder = self
                 .client
                 .post(url)
-                .header("x-api-key", key)
                 .header("anthropic-version", "2023-06-01")
                 .header("content-type", "application/json")
-                .json(&build_body(&req))
-                .send();
+                .json(&build_body(&req));
+            builder = apply_auth_headers(
+                builder,
+                Api::AnthropicMessages,
+                self.auth_header,
+                self.is_oauth,
+                &key,
+            );
+            for (k, v) in &self.extra_headers {
+                builder = builder.header(k.as_str(), v.as_str());
+            }
+            let send = builder.send();
             let resp = tokio::select! {
                 r = send => r.map_err(network_error)?,
                 () = abort.cancelled() => return Ok(aborted_message(req.model)),

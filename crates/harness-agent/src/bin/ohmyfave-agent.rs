@@ -130,6 +130,22 @@ struct Cli {
     #[arg(long)]
     list_models: bool,
 
+    /// List configured and built-in providers with connection status and exit.
+    #[arg(long)]
+    list_providers: bool,
+
+    /// Connect a provider interactively (or pass a provider name) and exit.
+    #[arg(long, num_args = 0..=1, default_missing_value = "")]
+    login: Option<String>,
+
+    /// Disconnect a saved provider (or `all`) and exit.
+    #[arg(long)]
+    logout: Option<String>,
+
+    /// Import provider credentials from local CLIs (Pi, OpenCode, Command Code, Codex, Copilot) and exit.
+    #[arg(long)]
+    import_auth: bool,
+
     /// Accepted for Pi compatibility; this agent makes no background network calls.
     #[arg(long, hide = true)]
     offline: bool,
@@ -363,6 +379,91 @@ async fn main() -> ExitCode {
             );
         }
         return ExitCode::SUCCESS;
+    }
+
+    if cli.list_providers {
+        let statuses = harness_agent::auth::provider_statuses(&rt.registry, &rt.agent_dir);
+        println!(
+            "{}",
+            harness_agent::auth::format_provider_status_table(&statuses)
+        );
+        return ExitCode::SUCCESS;
+    }
+
+    if cli.import_auth {
+        let home = harness_agent::settings::home_dir();
+        match harness_agent::auth::import_external_credentials(
+            &home,
+            &rt.agent_dir,
+            &rt.registry,
+            None,
+        ) {
+            Ok(report) => {
+                if report.imported.is_empty() {
+                    println!("No external CLI credentials found to import.");
+                } else {
+                    for c in &report.imported {
+                        println!(
+                            "Imported {} ({}) from {}",
+                            c.provider, c.masked_key, c.source_name
+                        );
+                    }
+                }
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+
+    if let Some(target) = &cli.logout {
+        let mut rt = rt;
+        let cmd = if target.is_empty() {
+            "/logout".to_string()
+        } else {
+            format!("/logout {target}")
+        };
+        return match rt.run_command(&cmd, &AbortSignal::new()).await {
+            Ok(harness_agent::runtime::CommandResult::Info(s)) => {
+                println!("{s}");
+                ExitCode::SUCCESS
+            }
+            Ok(_) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::from(1)
+            }
+        };
+    }
+
+    if let Some(target) = &cli.login {
+        if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+            let initial = if target.is_empty() {
+                "/login".to_string()
+            } else {
+                format!("/login {target}")
+            };
+            return harness_agent::tui::run_interactive(rt, Some(initial)).await;
+        }
+        let mut rt = rt;
+        let cmd = if target.is_empty() {
+            "/login".to_string()
+        } else {
+            format!("/login {target}")
+        };
+        return match rt.run_command(&cmd, &AbortSignal::new()).await {
+            Ok(harness_agent::runtime::CommandResult::Info(s)) => {
+                println!("{s}");
+                ExitCode::SUCCESS
+            }
+            Ok(_) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::from(1)
+            }
+        };
     }
 
     match cli.mode {

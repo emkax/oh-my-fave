@@ -87,6 +87,8 @@ pub struct PromptInputs<'a> {
     pub custom: Option<&'a str>,
     /// Appended at the end (`--append-system-prompt`).
     pub append: Option<&'a str>,
+    /// Compact token-budgeted workspace folder navigation map.
+    pub folder_map: Option<&'a str>,
     pub model_name: &'a str,
 }
 
@@ -155,6 +157,17 @@ pub fn build_system_prompt(i: &PromptInputs<'_>) -> String {
         }
         out.push_str("</skills>\n");
     }
+    if let Some(map) = i.folder_map
+        && !map.trim().is_empty()
+    {
+        out.push_str(
+            "\n# Workspace Map\nRead a folder's `.md` guide before diving into files; update or add `README.md` when creating/reorganizing folders.\n",
+        );
+        out.push_str(map);
+        if !map.ends_with('\n') {
+            out.push('\n');
+        }
+    }
     out.push_str(&format!(
         "\n# Environment\n- Working directory: {}\n- Platform: {} {}\n- Date: {}\n- Model: {}\n",
         i.cwd.display(),
@@ -208,6 +221,7 @@ mod tests {
             role: RoleProfile::builtin("reviewer").as_ref(),
             custom: None,
             append: Some("Extra rule."),
+            folder_map: None,
             model_name: "Test",
         });
         assert!(prompt.contains("- read: Read a file\n"));

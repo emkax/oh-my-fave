@@ -30,6 +30,7 @@ harness-mcp = { path = "crates/harness-mcp" }
 harness-context = { path = "crates/harness-context" }
 harness-github = { path = "crates/harness-github" }
 harness-workflow = { path = "crates/harness-workflow" }
+harness-agent = { path = "crates/harness-agent" }
 
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4.5", features = ["derive"] }

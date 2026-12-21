@@ -163,7 +163,7 @@ impl Header {
                 .iter()
                 .map(|f| short_path(&f.path))
                 .collect(),
-            skills: rt.skills.len(),
+            skills: rt.active_skills().len(),
             templates: rt.templates.len(),
         }
     }
@@ -193,6 +193,105 @@ pub enum PickerKind {
     Session,
     Thinking,
     Mode,
+    LoginProvider,
+    LoginMethod,
+    LogoutProvider,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoginModalKind {
+    ApiKey {
+        provider: String,
+        display_name: String,
+        key_url: Option<String>,
+        env_var: Option<String>,
+    },
+    CustomProvider {
+        step: u8,
+        name: String,
+        base_url: String,
+        api: String,
+        model: String,
+        api_key: String,
+    },
+    PkceManualCode {
+        provider: String,
+        display_name: String,
+        auth_url: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginModal {
+    pub kind: LoginModalKind,
+    pub input: String,
+    pub masked: bool,
+    pub show_secret: bool,
+}
+
+impl LoginModal {
+    pub fn api_key(
+        provider: impl Into<String>,
+        display_name: impl Into<String>,
+        key_url: Option<String>,
+        env_var: Option<String>,
+    ) -> Self {
+        Self {
+            kind: LoginModalKind::ApiKey {
+                provider: provider.into(),
+                display_name: display_name.into(),
+                key_url,
+                env_var,
+            },
+            input: String::new(),
+            masked: true,
+            show_secret: false,
+        }
+    }
+
+    pub fn custom_provider() -> Self {
+        Self {
+            kind: LoginModalKind::CustomProvider {
+                step: 0,
+                name: String::new(),
+                base_url: String::new(),
+                api: "openai-completions".into(),
+                model: String::new(),
+                api_key: String::new(),
+            },
+            input: String::new(),
+            masked: false,
+            show_secret: false,
+        }
+    }
+
+    pub fn title(&self) -> String {
+        match &self.kind {
+            LoginModalKind::ApiKey { display_name, .. } => format!("Connect {display_name}"),
+            LoginModalKind::CustomProvider { step, .. } => {
+                format!("Add Custom Provider ({}/5)", step + 1)
+            }
+            LoginModalKind::PkceManualCode { display_name, .. } => {
+                format!("OAuth Login — {display_name}")
+            }
+        }
+    }
+
+    pub fn prompt_label(&self) -> &str {
+        match &self.kind {
+            LoginModalKind::ApiKey { .. } => "API Key:",
+            LoginModalKind::CustomProvider { step, .. } => match step {
+                0 => "Provider ID (e.g. my-proxy):",
+                1 => "Base URL (e.g. https://api.example.com/v1):",
+                2 => "API style (openai-completions or anthropic-messages):",
+                3 => "Default model ID (optional, e.g. gpt-4.1):",
+                _ => "API Key (optional, leave empty for local server):",
+            },
+            LoginModalKind::PkceManualCode { .. } => {
+                "Paste redirect URL or authorization code (Esc to cancel):"
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -252,6 +351,7 @@ pub enum Action {
     CycleThinking,
     OpenModelPicker,
     Picked(PickerKind, String),
+    SubmitLogin(LoginModal),
     Redraw,
 }
 
@@ -270,6 +370,7 @@ pub struct App {
     pub todos: Vec<TodoItem>,
     pub approvals: VecDeque<PendingApproval>,
     pub picker: Option<Picker>,
+    pub login_modal: Option<LoginModal>,
     pub scroll: usize,
     /// Largest useful scroll offset, written by the view.
     pub max_scroll: Cell<usize>,
@@ -299,6 +400,7 @@ impl App {
             todos: Vec::new(),
             approvals: VecDeque::new(),
             picker: None,
+            login_modal: None,
             scroll: 0,
             max_scroll: Cell::new(0),
             expand: false,
@@ -783,7 +885,9 @@ impl App {
     }
 
     pub fn on_paste(&mut self, s: &str) {
-        if let Some(p) = &mut self.picker {
+        if let Some(m) = &mut self.login_modal {
+            m.input.push_str(s.trim());
+        } else if let Some(p) = &mut self.picker {
             p.filter.push_str(s.trim());
             p.selected = 0;
         } else if self.current_approval().is_none() {
@@ -800,9 +904,10 @@ impl App {
             if self.running {
                 return Some(Action::Abort);
             }
-            if !self.editor.is_empty() || self.picker.is_some() {
+            if !self.editor.is_empty() || self.picker.is_some() || self.login_modal.is_some() {
                 self.editor.clear();
                 self.picker = None;
+                self.login_modal = None;
                 return Some(Action::Redraw);
             }
             if self
@@ -829,6 +934,90 @@ impl App {
                 _ => {}
             }
             return Some(Action::Redraw);
+        }
+
+        if let Some(m) = &mut self.login_modal {
+            match k.code {
+                KeyCode::Esc => {
+                    self.login_modal = None;
+                    return Some(Action::Redraw);
+                }
+                KeyCode::Tab if m.masked => {
+                    m.show_secret = !m.show_secret;
+                    return Some(Action::Redraw);
+                }
+                KeyCode::Backspace => {
+                    m.input.pop();
+                    return Some(Action::Redraw);
+                }
+                KeyCode::Char('u') if ctrl => {
+                    m.input.clear();
+                    return Some(Action::Redraw);
+                }
+                KeyCode::Enter => {
+                    if let LoginModalKind::CustomProvider {
+                        step,
+                        name,
+                        base_url,
+                        api,
+                        model,
+                        api_key,
+                    } = &mut m.kind
+                    {
+                        let val = m.input.trim().to_string();
+                        match *step {
+                            0 => {
+                                if val.is_empty() {
+                                    return Some(Action::Redraw);
+                                }
+                                *name = val;
+                                m.input.clear();
+                                *step = 1;
+                                return Some(Action::Redraw);
+                            }
+                            1 => {
+                                if val.is_empty() {
+                                    return Some(Action::Redraw);
+                                }
+                                *base_url = val;
+                                m.input = api.clone();
+                                *step = 2;
+                                return Some(Action::Redraw);
+                            }
+                            2 => {
+                                *api = if val.is_empty() {
+                                    "openai-completions".into()
+                                } else {
+                                    val
+                                };
+                                m.input.clear();
+                                *step = 3;
+                                return Some(Action::Redraw);
+                            }
+                            3 => {
+                                *model = val;
+                                m.input.clear();
+                                m.masked = true;
+                                m.show_secret = false;
+                                *step = 4;
+                                return Some(Action::Redraw);
+                            }
+                            _ => {
+                                *api_key = val;
+                                let finished = self.login_modal.take().unwrap();
+                                return Some(Action::SubmitLogin(finished));
+                            }
+                        }
+                    }
+                    let finished = self.login_modal.take().unwrap();
+                    return Some(Action::SubmitLogin(finished));
+                }
+                KeyCode::Char(c) if !ctrl => {
+                    m.input.push(c);
+                    return Some(Action::Redraw);
+                }
+                _ => return Some(Action::Redraw),
+            }
         }
 
         if let Some(p) = &mut self.picker {

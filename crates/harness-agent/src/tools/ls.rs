@@ -43,7 +43,8 @@ impl Tool for LsTool {
             "properties": {
                 "path": {"type": "string", "description": "Folder (default: working directory)"},
                 "depth": {"type": "integer", "minimum": 1, "maximum": 5, "description": "Levels to show (default 1)"},
-                "hidden": {"type": "boolean", "description": "Include dotfiles (default true)"}
+                "hidden": {"type": "boolean", "description": "Include dotfiles (default true)"},
+                "summaries": {"type": "boolean", "description": "Annotate directories with a 1-line summary from their .md guide (default false)"}
             }
         })
     }
@@ -73,6 +74,7 @@ impl Tool for LsTool {
                 return ToolOutput::error(format!("{shown} is a file. Use read to view it."));
             }
             let hidden = arg_bool(&args, "hidden").unwrap_or(true);
+            let summaries = arg_bool(&args, "summaries").unwrap_or(false);
             let depth = arg_u64(&args, "depth").unwrap_or(1).clamp(1, 5) as usize;
             let mut out = String::new();
             let mut count = 0usize;
@@ -105,7 +107,12 @@ impl Tool for LsTool {
                     }
                     let arrow = if link { " ->" } else { "" };
                     if is_dir {
-                        out.push_str(&format!("{name}/{arrow}\n"));
+                        let note = if summaries {
+                            dir_note(&dir.join(&name))
+                        } else {
+                            String::new()
+                        };
+                        out.push_str(&format!("{name}/{arrow}{note}\n"));
                     } else {
                         out.push_str(&format!("{name}{arrow}  ({})\n", human_size(size)));
                     }
@@ -127,7 +134,12 @@ impl Tool for LsTool {
                     }
                     let indent = "  ".repeat(e.rel.matches('/').count());
                     if e.is_dir {
-                        out.push_str(&format!("{indent}{name}/\n"));
+                        let note = if summaries {
+                            dir_note(&e.abs)
+                        } else {
+                            String::new()
+                        };
+                        out.push_str(&format!("{indent}{name}/{note}\n"));
                     } else {
                         let size = std::fs::metadata(&e.abs).map_or(0, |m| m.len());
                         out.push_str(&format!("{indent}{name}  ({})\n", human_size(size)));
@@ -145,6 +157,14 @@ impl Tool for LsTool {
                 json!({"path": shown, "entries": count.min(MAX_ENTRIES), "truncated": truncated}),
             )
         })
+    }
+}
+
+fn dir_note(path: &std::path::Path) -> String {
+    match crate::nav::folder_summary(path) {
+        Some((guide, Some(sum))) => format!("  — [{guide}] {sum}"),
+        Some((guide, None)) => format!("  — [{guide}]"),
+        None => "  — [missing .md]".to_string(),
     }
 }
 
@@ -178,5 +198,11 @@ mod tests {
         assert_eq!(tree, "a.rs  (0 B)\ninner/\n  z.rs  (0 B)\n");
         assert!(run(&LsTool, json!({"path": "b.txt"}), &ctx).await.is_error);
         assert_eq!(human_size(1536), "1.5 KB");
+
+        ws.write("src/README.md", "# Source\nCore library code.\n");
+        let with_sum = run(&LsTool, json!({"summaries": true}), &ctx)
+            .await
+            .text_content();
+        assert!(with_sum.contains("src/  — [README.md] Core library code."));
     }
 }

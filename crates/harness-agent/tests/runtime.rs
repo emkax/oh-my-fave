@@ -342,3 +342,30 @@ async fn workflow_bridge_commands_and_custom_role_toml() {
     assert_eq!(role.write_globs, vec!["deploy/**".to_string()]);
     assert!(role.can_execute);
 }
+
+#[tokio::test]
+async fn workspace_map_command_and_system_prompt_injection() {
+    let env = Env::new("map");
+    std::fs::create_dir_all(env.cwd.join("server")).unwrap();
+    std::fs::create_dir_all(env.cwd.join("web")).unwrap();
+    std::fs::write(env.cwd.join("README.md"), "# Demo\nRoot app.\n").unwrap();
+    std::fs::write(env.cwd.join("server/README.md"), "# Server\nAPI service.\n").unwrap();
+    std::fs::write(env.cwd.join("web/app.ts"), "export {};\n").unwrap();
+
+    let (opts, _) = env.opts(&json!(["ok"]));
+    let mut rt = Runtime::new(opts).unwrap();
+    assert!(rt.system_prompt.contains("# Workspace Map"));
+    assert!(
+        rt.system_prompt
+            .contains("server/ [README.md] — API service.")
+    );
+    assert!(rt.system_prompt.contains("web/ [MISSING .md]"));
+
+    match rt.run_command("/map 2", &AbortSignal::new()).await.unwrap() {
+        CommandResult::Info(s) => {
+            assert!(s.contains("2/3 folders documented"));
+            assert!(s.contains("Missing .md guides (1): web"));
+        }
+        other => panic!("{other:?}"),
+    }
+}

@@ -107,6 +107,8 @@ pub struct DoctorSummary {
     pub skills_count: usize,
     pub github_token_present: bool,
     pub llm_key_present: bool,
+    pub connected_providers: Vec<String>,
+    pub providers_total: usize,
 }
 
 pub struct TuiState {
@@ -127,6 +129,7 @@ pub struct TuiState {
     pub workflow_catalog: WorkflowCatalog,
     pub workflow_runs: Vec<WorkflowRunRecord>,
     pub read_model: TuiReadModel,
+    pub pending_login: Option<Option<String>>,
     pub status_message: String,
 }
 
@@ -176,6 +179,7 @@ impl TuiState {
             workflow_catalog,
             workflow_runs: Vec::new(),
             read_model: TuiReadModel::default(),
+            pending_login: None,
             status_message:
                 "Ready. Press Enter to launch agent, 'b' to switch pi/native backend, '/' for workflows/commands, or 'o' for offline preview."
                     .into(),
@@ -353,6 +357,64 @@ impl TuiState {
         };
 
         match entry.command.as_str() {
+            "/login" => {
+                self.pending_login = Some((!args.is_empty()).then(|| args.to_string()));
+                self.status_message = "Opening interactive provider login wizard...".into();
+            }
+            "/logout" => {
+                let agent_dir = harness_agent::settings::agent_dir();
+                let reg = harness_agent::model::ModelRegistry::load(&agent_dir)
+                    .unwrap_or_else(|_| harness_agent::model::ModelRegistry::default());
+                let mut store = harness_agent::auth::AuthStore::load(&agent_dir)
+                    .map_err(|e| HarnessError::Runtime(e.to_string()))?;
+                if args.is_empty() {
+                    let names: Vec<String> = store.entries.keys().cloned().collect();
+                    self.status_message = if names.is_empty() {
+                        "No saved provider logins in auth.json.".into()
+                    } else {
+                        format!(
+                            "Saved logins: {} (run /logout <provider> or /logout all)",
+                            names.join(", ")
+                        )
+                    };
+                } else if args.eq_ignore_ascii_case("all") {
+                    let n = store.clear_all();
+                    store
+                        .save(&agent_dir)
+                        .map_err(|e| HarnessError::Runtime(e.to_string()))?;
+                    let _ = self.refresh_store();
+                    self.status_message = format!("Removed {n} saved provider login(s).");
+                } else {
+                    let canon = reg
+                        .canonical_provider_name(args)
+                        .unwrap_or(args)
+                        .to_string();
+                    let removed = store.remove(&canon) || store.remove(args);
+                    if removed {
+                        store
+                            .save(&agent_dir)
+                            .map_err(|e| HarnessError::Runtime(e.to_string()))?;
+                        let _ = self.refresh_store();
+                        self.status_message = format!("Logged out of {canon}.");
+                    } else {
+                        self.status_message = format!("No saved login found for '{canon}'.");
+                    }
+                }
+            }
+            "/providers" => {
+                self.refresh_store()?;
+                self.active_tab = TuiTab::DoctorAudit;
+                let list = if self.doctor.connected_providers.is_empty() {
+                    "none — run /login".to_string()
+                } else {
+                    self.doctor.connected_providers.join(", ")
+                };
+                self.status_message = format!(
+                    "Providers connected: {}/{} [{list}]",
+                    self.doctor.connected_providers.len(),
+                    self.doctor.providers_total
+                );
+            }
             "/approve" => {
                 if let Some(waiting) = self
                     .workflow_runs
@@ -602,6 +664,18 @@ fn probe_doctor(workspace_dir: &Path) -> DoctorSummary {
     };
 
     let (native_agent_ok, native_agent_detail) = detect_native_agent_version();
+    let agent_dir = harness_agent::settings::agent_dir();
+    let model_reg = harness_agent::model::ModelRegistry::load(&agent_dir)
+        .unwrap_or_else(|_| harness_agent::model::ModelRegistry::default());
+    let statuses = harness_agent::auth::provider_statuses(&model_reg, &agent_dir);
+    let connected_providers: Vec<String> = statuses
+        .iter()
+        .filter(|s| {
+            s.connected && !matches!(s.source, harness_agent::auth::AuthSource::LocalNoAuth)
+        })
+        .map(|s| s.provider.clone())
+        .collect();
+    let providers_total = statuses.len();
 
     DoctorSummary {
         git_ok,
@@ -615,9 +689,9 @@ fn probe_doctor(workspace_dir: &Path) -> DoctorSummary {
         mcp_count,
         skills_count,
         github_token_present: std::env::var_os("GITHUB_TOKEN").is_some(),
-        llm_key_present: std::env::var_os("ANTHROPIC_API_KEY").is_some()
-            || std::env::var_os("OPENAI_API_KEY").is_some()
-            || std::env::var_os("GEMINI_API_KEY").is_some(),
+        llm_key_present: !connected_providers.is_empty(),
+        connected_providers,
+        providers_total,
     }
 }
 
@@ -933,7 +1007,32 @@ fn run_event_loop<B: Backend + io::Write>(
                         state.read_model.slash_filter.clear();
                         match state.execute_slash_input(&raw_filter) {
                             Ok(true) => break,
-                            Ok(false) => {}
+                            Ok(false) => {
+                                if let Some(target) = state.pending_login.take() {
+                                    let _ = disable_raw_mode();
+                                    let _ = execute!(io::stdout(), LeaveAlternateScreen);
+                                    let _ = terminal.show_cursor();
+                                    let agent_dir = harness_agent::settings::agent_dir();
+                                    let res = crate::cli::run_interactive_provider_login(
+                                        target.as_deref(),
+                                        &agent_dir,
+                                    );
+                                    let _ = enable_raw_mode();
+                                    let _ = execute!(io::stdout(), EnterAlternateScreen);
+                                    let _ = terminal.hide_cursor();
+                                    let _ = terminal.clear();
+                                    match res {
+                                        Ok(msg) => {
+                                            let _ = state.refresh_store();
+                                            state.status_message = msg;
+                                        }
+                                        Err(err) => {
+                                            state.status_message =
+                                                format!("Login cancelled/error: {err}");
+                                        }
+                                    }
+                                }
+                            }
                             Err(err) => {
                                 state.status_message = format!("Slash command error: {err}");
                             }

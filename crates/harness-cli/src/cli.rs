@@ -4,7 +4,10 @@ use std::process::{Command, ExitCode};
 
 use chrono::{Duration, Utc};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use harness_context::{SkillRegistry, scaffold_skill_package};
+use harness_context::{
+    FolderScanOptions, FolderStructureIndex, ScaffoldFolderDocsOptions, SkillRegistry,
+    scaffold_missing_folder_guides, scaffold_skill_package,
+};
 use harness_core::{
     ApprovalId, ApprovalRecord, GitHubAdapter, HarnessError, PlanId, PlanRevision, ProjectId,
     Result, Role, RunId, RunStatus, SessionId, Sha256Digest, TicketId,
@@ -244,6 +247,146 @@ enum Commands {
     Workflows {
         #[command(subcommand)]
         sub: WorkflowsCmd,
+    },
+    /// Connect an LLM provider (API key, OAuth device/PKCE, public free tier, or CLI import)
+    Login {
+        /// Provider id or alias (e.g. anthropic, openai, openai-codex, gemini, opencode, commandcode, copilot)
+        provider: Option<String>,
+        /// API key value (prefer --api-key-stdin or interactive prompt to avoid shell history)
+        #[arg(long)]
+        api_key: Option<String>,
+        /// Read API key from stdin (recommended for scripts/CI)
+        #[arg(long)]
+        api_key_stdin: bool,
+        /// Start OAuth flow (Device Flow for github-copilot, PKCE for openai-codex)
+        #[arg(long)]
+        oauth: bool,
+        /// Use public free tier (supported by opencode)
+        #[arg(long)]
+        public: bool,
+        /// Import credentials from local CLIs (Pi, OpenCode, Command Code, Codex, Copilot)
+        #[arg(long)]
+        import: bool,
+        /// Run a connectivity check immediately after saving
+        #[arg(long)]
+        test: bool,
+        /// Override agent config directory (default: $OHMYFAVE_AGENT_DIR or ~/.ohmyfave/agent)
+        #[arg(long)]
+        agent_dir: Option<PathBuf>,
+    },
+    /// Disconnect a saved LLM provider from auth.json
+    Logout {
+        /// Provider id or alias to disconnect
+        provider: Option<String>,
+        /// Clear all saved provider credentials from auth.json
+        #[arg(long)]
+        all: bool,
+        /// Override agent config directory
+        #[arg(long)]
+        agent_dir: Option<PathBuf>,
+    },
+    /// List, inspect, test, add custom, or import LLM provider connections
+    Providers {
+        #[command(subcommand)]
+        sub: ProvidersCmd,
+    },
+    /// Inspect, audit, or scaffold agent-navigable per-folder `.md` structure guides
+    Structure {
+        #[command(subcommand)]
+        sub: StructureCmd,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum StructureCmd {
+    /// Emit a compact, token-budgeted folder navigation map
+    Map {
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+        #[arg(long, default_value_t = 4)]
+        max_depth: usize,
+        #[arg(long, default_value_t = 600)]
+        max_tokens: usize,
+        #[arg(long)]
+        role: Option<String>,
+    },
+    /// Audit folders for missing, empty, or oversized `.md` guides and broken links
+    Audit {
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+        #[arg(long, default_value_t = 6)]
+        max_depth: usize,
+        /// Exit non-zero if any folder lacks a `.md` guide, has an empty guide, or broken relative link
+        #[arg(long)]
+        strict: bool,
+        #[arg(long)]
+        role: Option<String>,
+    },
+    /// Preview or create concise `README.md` guides for folders missing one (never overwrites)
+    Scaffold {
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+        #[arg(long, default_value_t = 4)]
+        max_depth: usize,
+        #[arg(long)]
+        role: Option<String>,
+        /// Write planned README.md files to disk (defaults to dry-run preview)
+        #[arg(long)]
+        apply: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ProvidersCmd {
+    /// List all built-in and custom providers with connection status
+    List {
+        /// Show only connected providers
+        #[arg(long)]
+        connected: bool,
+        #[arg(long)]
+        agent_dir: Option<PathBuf>,
+    },
+    /// Alias for `list`
+    Status {
+        #[arg(long)]
+        agent_dir: Option<PathBuf>,
+    },
+    /// Test connectivity against `/models` for one or all connected providers
+    Test {
+        provider: Option<String>,
+        #[arg(long)]
+        agent_dir: Option<PathBuf>,
+    },
+    /// Add or update a custom OpenAI- or Anthropic-compatible provider in models.json
+    Add {
+        /// Short provider id (e.g. my-proxy)
+        name: String,
+        /// Base URL (e.g. https://proxy.example.com/v1 or http://127.0.0.1:8080/v1)
+        #[arg(long)]
+        base_url: String,
+        /// API style: openai-completions or anthropic-messages
+        #[arg(long, default_value = "openai-completions")]
+        api: String,
+        /// Default model id served by this provider
+        #[arg(long)]
+        model: Option<String>,
+        /// Optional environment variable holding the API key
+        #[arg(long)]
+        api_key_env: Option<String>,
+        /// Optional API key to save into auth.json
+        #[arg(long)]
+        api_key: Option<String>,
+        /// Read optional API key from stdin
+        #[arg(long)]
+        api_key_stdin: bool,
+        #[arg(long)]
+        agent_dir: Option<PathBuf>,
+    },
+    /// Import credentials from local CLIs (Pi, OpenCode, Command Code, Codex, Copilot)
+    Import {
+        provider: Option<String>,
+        #[arg(long)]
+        agent_dir: Option<PathBuf>,
     },
 }
 
@@ -717,8 +860,19 @@ fn run_cli(cli: &Cli) -> Result<()> {
             };
             let store_ok = SqliteStore::open(&cli.state_dir).is_ok();
             let github_token_present = std::env::var_os("GITHUB_TOKEN").is_some();
-            let llm_creds_present = std::env::var_os("ANTHROPIC_API_KEY").is_some()
-                || std::env::var_os("OPENAI_API_KEY").is_some();
+            let agent_dir = harness_agent::settings::agent_dir();
+            let model_reg = harness_agent::model::ModelRegistry::load(&agent_dir)
+                .unwrap_or_else(|_| harness_agent::model::ModelRegistry::default());
+            let all_statuses = harness_agent::auth::provider_statuses(&model_reg, &agent_dir);
+            let connected_providers: Vec<String> = all_statuses
+                .iter()
+                .filter(|s| {
+                    s.connected && !matches!(s.source, harness_agent::auth::AuthSource::LocalNoAuth)
+                })
+                .map(|s| s.provider.clone())
+                .collect();
+            let providers_total = all_statuses.len();
+            let llm_creds_present = !connected_providers.is_empty();
 
             let mode_str = cli.effective_runtime_mode().as_str();
             let wf_mode = cli.effective_workflows_mode();
@@ -743,19 +897,28 @@ fn run_cli(cli: &Cli) -> Result<()> {
                 "roles_loaded": profiles.len(),
                 "mcp_servers": mcp.list_servers().len(),
                 "skills_loaded": skills_count,
+                "providers_connected": connected_providers,
+                "providers_total": providers_total,
                 "credentials_present": {
                     "github_token": github_token_present,
                     "llm_api_key": llm_creds_present,
                 },
                 "live_network_mode": if github_token_present && llm_creds_present { "available" } else { "offline-mock-only" },
             });
+            let prov_display = if connected_providers.is_empty() {
+                "none (run `ohmyfave login`)".to_string()
+            } else {
+                connected_providers.join(", ")
+            };
             let human = format!(
-                "Doctor Report:\n- Git: {git_detail} (ok={git_ok})\n- Pi (pinned {PINNED_PI_VERSION}): {pi_detail} (ok={pi_ok}) | mode={mode_str} | workflows={} ({workflow_count})\n- Native Agent (ohmyfave-agent): {native_agent_detail} (ok={native_agent_ok}) | active_backend={backend_str}\n- Isolation: {:?} (verified={})\n- SQLite Store: ok={store_ok}\n- Roles: {}, MCP servers: {}, Skills: {skills_count}\n- Credentials present (values hidden): github_token={github_token_present}, llm_api_key={llm_creds_present}",
+                "Doctor Report:\n- Git: {git_detail} (ok={git_ok})\n- Pi (pinned {PINNED_PI_VERSION}): {pi_detail} (ok={pi_ok}) | mode={mode_str} | workflows={} ({workflow_count})\n- Native Agent (ohmyfave-agent): {native_agent_detail} (ok={native_agent_ok}) | active_backend={backend_str}\n- Isolation: {:?} (verified={})\n- SQLite Store: ok={store_ok}\n- Roles: {}, MCP servers: {}, Skills: {skills_count}\n- Providers connected: {}/{} [{prov_display}]\n- Credentials present (values hidden): github_token={github_token_present}, llm_api_key={llm_creds_present}",
                 wf_mode.as_str(),
                 isolation.kind,
                 isolation.verified,
                 profiles.len(),
-                mcp.list_servers().len()
+                mcp.list_servers().len(),
+                connected_providers.len(),
+                providers_total,
             );
             emit_output(cli.json, &val, &human);
             Ok(())
@@ -977,6 +1140,33 @@ fn run_cli(cli: &Cli) -> Result<()> {
             out,
         }) => handle_report_cmd(cli, run_id, *format, out.as_deref()),
         Some(Commands::Workflows { sub }) => handle_workflows_cmd(cli, sub),
+        Some(Commands::Login {
+            provider,
+            api_key,
+            api_key_stdin,
+            oauth,
+            public,
+            import,
+            test,
+            agent_dir,
+        }) => handle_login_cmd(
+            cli,
+            provider.as_deref(),
+            api_key.as_deref(),
+            *api_key_stdin,
+            *oauth,
+            *public,
+            *import,
+            *test,
+            agent_dir.as_deref(),
+        ),
+        Some(Commands::Logout {
+            provider,
+            all,
+            agent_dir,
+        }) => handle_logout_cmd(cli, provider.as_deref(), *all, agent_dir.as_deref()),
+        Some(Commands::Providers { sub }) => handle_providers_cmd(cli, sub),
+        Some(Commands::Structure { sub }) => handle_structure_cmd(cli, sub),
     }
 }
 
@@ -1600,6 +1790,867 @@ fn handle_report_cmd(
         println!("{body}");
     }
     Ok(())
+}
+
+fn resolve_agent_dir(override_dir: Option<&Path>) -> PathBuf {
+    override_dir
+        .map(Path::to_path_buf)
+        .unwrap_or_else(harness_agent::settings::agent_dir)
+}
+
+fn map_agent_err(e: harness_agent::AgentError) -> HarnessError {
+    match e {
+        harness_agent::AgentError::Invalid(m) | harness_agent::AgentError::Config(m) => {
+            HarnessError::Validation(m)
+        }
+        harness_agent::AgentError::Io(io) => HarnessError::Io(io.to_string()),
+        other => HarnessError::Runtime(other.to_string()),
+    }
+}
+
+fn read_secret_from_stdin() -> Result<String> {
+    use std::io::Read;
+    let mut buf = String::new();
+    io::stdin()
+        .read_to_string(&mut buf)
+        .map_err(|e| HarnessError::Io(format!("read secret from stdin: {e}")))?;
+    let trimmed = buf.trim().to_string();
+    if trimmed.is_empty() {
+        return Err(HarnessError::Validation(
+            "API key from stdin was empty".into(),
+        ));
+    }
+    Ok(trimmed)
+}
+
+/// Safe, cross-platform masked secret reader using `crossterm` raw mode (zero `unsafe`).
+fn prompt_secret_masked(prompt_label: &str) -> Result<String> {
+    if !io::stdin().is_terminal() {
+        return Err(HarnessError::Validation(
+            "interactive secret entry requires a TTY; use --api-key-stdin or --public".into(),
+        ));
+    }
+    use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
+    use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
+
+    print!("{prompt_label}");
+    let _ = io::stdout().flush();
+    enable_raw_mode().map_err(|e| HarnessError::Io(e.to_string()))?;
+    let mut buf = String::new();
+    let res = loop {
+        match crossterm::event::read() {
+            Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => match k.code {
+                KeyCode::Enter => break Ok(buf),
+                KeyCode::Esc => break Err(HarnessError::Validation("login cancelled".into())),
+                KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                    break Err(HarnessError::Validation("login cancelled".into()));
+                }
+                KeyCode::Backspace => {
+                    if buf.pop().is_some() {
+                        print!("\x08 \x08");
+                        let _ = io::stdout().flush();
+                    }
+                }
+                KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) => {
+                    buf.push(c);
+                    print!("*");
+                    let _ = io::stdout().flush();
+                }
+                _ => {}
+            },
+            Ok(Event::Paste(s)) => {
+                let t = s.trim();
+                buf.push_str(t);
+                print!("{}", "*".repeat(t.chars().count()));
+                let _ = io::stdout().flush();
+            }
+            Ok(_) => {}
+            Err(e) => break Err(HarnessError::Io(e.to_string())),
+        }
+    };
+    let _ = disable_raw_mode();
+    println!();
+    res.map(|s| s.trim().to_string())
+}
+
+fn prompt_line(label: &str) -> Result<String> {
+    print!("{label}");
+    let _ = io::stdout().flush();
+    let mut line = String::new();
+    io::stdin()
+        .read_line(&mut line)
+        .map_err(|e| HarnessError::Io(e.to_string()))?;
+    Ok(line.trim().to_string())
+}
+
+/// Interactive provider login wizard invoked by `ohmyfave login` and TUI `/login`.
+pub fn run_interactive_provider_login(
+    provider_arg: Option<&str>,
+    agent_dir: &Path,
+) -> Result<String> {
+    let reg = harness_agent::model::ModelRegistry::load(agent_dir).map_err(map_agent_err)?;
+    let chosen_name = match provider_arg {
+        Some(p) if !p.trim().is_empty() => p.trim().to_string(),
+        _ => {
+            if !io::stdin().is_terminal() {
+                return Err(HarnessError::Validation(
+                    "specify a provider (e.g. `ohmyfave login opencode`) in non-interactive mode"
+                        .into(),
+                ));
+            }
+            let statuses = harness_agent::auth::provider_statuses(&reg, agent_dir);
+            println!("Select a provider to connect:");
+            for (i, s) in statuses.iter().enumerate() {
+                let dot = if s.connected { "●" } else { "○" };
+                let aliases = if s.aliases.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", s.aliases.join(", "))
+                };
+                println!(
+                    "  {:>2}) {dot} {:<18} {}{aliases}",
+                    i + 1,
+                    s.provider,
+                    s.display_name
+                );
+            }
+            println!(
+                "  {:>2}) ⇄ Import from local CLIs (Pi, OpenCode, Command Code, Codex, Copilot)",
+                statuses.len() + 1
+            );
+            println!(
+                "  {:>2}) + Add custom OpenAI/Anthropic-compatible provider",
+                statuses.len() + 2
+            );
+            let raw = prompt_line(&format!("Choice [1-{}]: ", statuses.len() + 2))?;
+            if let Ok(n) = raw.parse::<usize>() {
+                if n >= 1 && n <= statuses.len() {
+                    statuses[n - 1].provider.clone()
+                } else if n == statuses.len() + 1 {
+                    let home = harness_agent::settings::home_dir();
+                    let report = harness_agent::auth::import_external_credentials(
+                        &home, agent_dir, &reg, None,
+                    )
+                    .map_err(map_agent_err)?;
+                    if report.imported.is_empty() {
+                        return Ok("No external CLI credentials found to import.".into());
+                    }
+                    let summary: Vec<String> = report
+                        .imported
+                        .iter()
+                        .map(|c| format!("{} ({})", c.provider, c.source_name))
+                        .collect();
+                    return Ok(format!(
+                        "Imported {} provider(s): {}",
+                        report.imported.len(),
+                        summary.join(", ")
+                    ));
+                } else if n == statuses.len() + 2 {
+                    let name = prompt_line("Provider ID (e.g. my-proxy): ")?;
+                    let base_url = prompt_line("Base URL (e.g. https://api.example.com/v1): ")?;
+                    let api_s = prompt_line("API style [openai-completions]: ")?;
+                    let api = if api_s.is_empty() {
+                        harness_agent::model::Api::OpenAiCompletions
+                    } else {
+                        harness_agent::model::Api::parse(&api_s).map_err(map_agent_err)?
+                    };
+                    let model = prompt_line("Default model id (optional): ")?;
+                    harness_agent::model::ModelRegistry::save_custom_provider(
+                        agent_dir,
+                        &harness_agent::model::CustomProviderSpec {
+                            name: name.clone(),
+                            display_name: Some(name.clone()),
+                            base_url,
+                            api,
+                            api_key_env: None,
+                            default_model: (!model.is_empty()).then_some(model),
+                            auth_header: harness_agent::model::AuthHeaderStyle::Default,
+                            headers: std::collections::BTreeMap::new(),
+                            context_window: None,
+                            max_tokens: None,
+                        },
+                    )
+                    .map_err(map_agent_err)?;
+                    let secret = prompt_secret_masked("API key (Enter to skip for local): ")?;
+                    if !secret.is_empty() {
+                        let mut store = harness_agent::auth::AuthStore::load(agent_dir)
+                            .map_err(map_agent_err)?;
+                        store.set_api_key(&name, &secret, None);
+                        store.save(agent_dir).map_err(map_agent_err)?;
+                    }
+                    return Ok(format!("Saved custom provider '{name}'."));
+                } else {
+                    return Err(HarnessError::Validation(format!("invalid choice '{raw}'")));
+                }
+            } else {
+                raw
+            }
+        }
+    };
+
+    let info = reg
+        .provider(&chosen_name)
+        .ok_or_else(|| {
+            HarnessError::Validation(format!(
+                "unknown provider '{chosen_name}' (run `ohmyfave providers list`)"
+            ))
+        })?
+        .clone();
+
+    if info.name == "opencode" {
+        let mode = prompt_line("OpenCode Zen mode: [1] API key  [2] Public free tier: ")?;
+        if mode == "2" || mode.eq_ignore_ascii_case("public") {
+            let mut store =
+                harness_agent::auth::AuthStore::load(agent_dir).map_err(map_agent_err)?;
+            store.set_api_key("opencode", "public", Some("public free tier".into()));
+            store.save(agent_dir).map_err(map_agent_err)?;
+            return Ok("Connected OpenCode Zen (public free tier).".into());
+        }
+    }
+    if info.name == "github-copilot" {
+        let mode = prompt_line("GitHub Copilot mode: [1] OAuth Device Flow  [2] Token/PAT: ")?;
+        if mode.is_empty() || mode == "1" {
+            let entry = run_copilot_device_flow_cli()?;
+            let mut store =
+                harness_agent::auth::AuthStore::load(agent_dir).map_err(map_agent_err)?;
+            store.set_oauth("github-copilot", entry);
+            store.save(agent_dir).map_err(map_agent_err)?;
+            return Ok("Connected GitHub Copilot via OAuth Device Flow.".into());
+        }
+    }
+    if info.name == "openai-codex" {
+        let mode = prompt_line("OpenAI Codex mode: [1] OAuth PKCE Browser  [2] API key/token: ")?;
+        if mode.is_empty() || mode == "1" {
+            let entry = run_pkce_flow_cli("openai-codex")?;
+            let mut store =
+                harness_agent::auth::AuthStore::load(agent_dir).map_err(map_agent_err)?;
+            store.set_oauth("openai-codex", entry);
+            store.save(agent_dir).map_err(map_agent_err)?;
+            return Ok("Connected OpenAI Codex via OAuth PKCE.".into());
+        }
+    }
+    if let Some(url) = &info.key_url {
+        println!("Get your {} API key at: {url}", info.display());
+    }
+    let key = prompt_secret_masked(&format!("Enter {} API key: ", info.display()))?;
+    if key.is_empty() {
+        return Err(HarnessError::Validation("API key cannot be empty".into()));
+    }
+    let mut store = harness_agent::auth::AuthStore::load(agent_dir).map_err(map_agent_err)?;
+    store.set_api_key(&info.name, &key, None);
+    store.save(agent_dir).map_err(map_agent_err)?;
+    Ok(format!(
+        "Connected {} ({}) — saved to auth.json ({}).",
+        info.display(),
+        info.name,
+        harness_agent::auth::mask_secret(&key)
+    ))
+}
+
+fn run_copilot_device_flow_cli() -> Result<harness_agent::auth::AuthEntry> {
+    let rt = tokio::runtime::Runtime::new().map_err(|e| HarnessError::Runtime(e.to_string()))?;
+    rt.block_on(async {
+        let client = harness_agent::provider::http_client().map_err(map_agent_err)?;
+        let cfg = harness_agent::auth::DeviceFlowConfig::github_copilot();
+        let auth = harness_agent::auth::start_device_flow(&client, &cfg)
+            .await
+            .map_err(map_agent_err)?;
+        println!(
+            "Open {} and enter code: {}",
+            auth.verification_uri, auth.user_code
+        );
+        let _ = harness_agent::auth::open_browser(&auth.verification_uri);
+        println!("Waiting for GitHub authorization...");
+        let abort = harness_agent::AbortSignal::new();
+        let mut entry = harness_agent::auth::poll_device_flow(&client, &cfg, &auth, &abort)
+            .await
+            .map_err(map_agent_err)?;
+        if let harness_agent::auth::AuthEntry::OAuth {
+            ref access,
+            ref mut session_token,
+            ref mut session_expires,
+            ..
+        } = entry
+            && let Ok((st, exp)) = harness_agent::auth::exchange_github_copilot_token(
+                &client,
+                access,
+                harness_agent::auth::GITHUB_COPILOT_TOKEN_EXCHANGE_URL,
+            )
+            .await
+        {
+            *session_token = Some(st);
+            *session_expires = Some(exp);
+        }
+        Ok(entry)
+    })
+}
+
+fn run_pkce_flow_cli(provider: &str) -> Result<harness_agent::auth::AuthEntry> {
+    let rt = tokio::runtime::Runtime::new().map_err(|e| HarnessError::Runtime(e.to_string()))?;
+    rt.block_on(async {
+        let cfg = harness_agent::auth::PkceFlowConfig::openai_codex();
+        let pkce = harness_agent::auth::PkceChallenge::generate();
+        let (listener, redirect_uri) =
+            match harness_agent::auth::bind_callback_listener(Some(1455), &cfg.redirect_path).await
+            {
+                Ok(x) => x,
+                Err(_) => harness_agent::auth::bind_callback_listener(None, &cfg.redirect_path)
+                    .await
+                    .map_err(map_agent_err)?,
+            };
+        let url = harness_agent::auth::build_pkce_authorize_url(&cfg, &pkce, &redirect_uri);
+        println!("Open this URL to sign in with {provider}:\n  {url}");
+        let _ = harness_agent::auth::open_browser(&url);
+        println!("Waiting for browser redirect on {redirect_uri} ...");
+        let abort = harness_agent::AbortSignal::new();
+        let code = harness_agent::auth::wait_for_pkce_callback(
+            listener,
+            &pkce.state,
+            std::time::Duration::from_secs(180),
+            &abort,
+        )
+        .await
+        .map_err(map_agent_err)?;
+        let client = harness_agent::provider::http_client().map_err(map_agent_err)?;
+        harness_agent::auth::exchange_pkce_code(&client, &cfg, &code, &pkce.verifier, &redirect_uri)
+            .await
+            .map_err(map_agent_err)
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_login_cmd(
+    cli: &Cli,
+    provider: Option<&str>,
+    api_key: Option<&str>,
+    api_key_stdin: bool,
+    oauth: bool,
+    public: bool,
+    import: bool,
+    test: bool,
+    agent_dir_override: Option<&Path>,
+) -> Result<()> {
+    let agent_dir = resolve_agent_dir(agent_dir_override);
+    let reg = harness_agent::model::ModelRegistry::load(&agent_dir).map_err(map_agent_err)?;
+
+    if import {
+        let home = harness_agent::settings::home_dir();
+        let report =
+            harness_agent::auth::import_external_credentials(&home, &agent_dir, &reg, provider)
+                .map_err(map_agent_err)?;
+        let val =
+            serde_json::to_value(&report).map_err(|e| HarnessError::Validation(e.to_string()))?;
+        let human = if report.imported.is_empty() {
+            "No external CLI credentials found to import.".to_string()
+        } else {
+            let lines: Vec<String> = report
+                .imported
+                .iter()
+                .map(|c| {
+                    format!(
+                        "  ● {} ({}) from {}",
+                        c.provider, c.masked_key, c.source_name
+                    )
+                })
+                .collect();
+            format!(
+                "Imported {} provider(s):\n{}",
+                report.imported.len(),
+                lines.join("\n")
+            )
+        };
+        emit_output(cli.json, &val, &human);
+        return Ok(());
+    }
+
+    let chosen = match provider {
+        Some(p) => p,
+        None => {
+            if cli.json {
+                return Err(HarnessError::Validation(
+                    "specify provider for non-interactive JSON login".into(),
+                ));
+            }
+            let msg = run_interactive_provider_login(None, &agent_dir)?;
+            println!("{msg}");
+            return Ok(());
+        }
+    };
+
+    let info = reg
+        .provider(chosen)
+        .ok_or_else(|| {
+            HarnessError::Validation(format!(
+                "unknown provider '{chosen}' (run `ohmyfave providers list`)"
+            ))
+        })?
+        .clone();
+
+    if oauth {
+        let entry = match info.name.as_str() {
+            "github-copilot" => run_copilot_device_flow_cli()?,
+            "openai-codex" => run_pkce_flow_cli("openai-codex")?,
+            other => {
+                return Err(HarnessError::Validation(format!(
+                    "provider '{other}' does not support built-in OAuth login; use API key login"
+                )));
+            }
+        };
+        let mut store = harness_agent::auth::AuthStore::load(&agent_dir).map_err(map_agent_err)?;
+        let masked = entry
+            .effective_secret()
+            .map(harness_agent::auth::mask_secret)
+            .unwrap_or_default();
+        store.set_oauth(&info.name, entry);
+        store.save(&agent_dir).map_err(map_agent_err)?;
+        let val = json!({
+            "ok": true,
+            "provider": info.name,
+            "displayName": info.display(),
+            "method": "oauth",
+            "maskedKey": masked,
+        });
+        emit_output(
+            cli.json,
+            &val,
+            &format!("Connected {} via OAuth ({masked}).", info.display()),
+        );
+        return Ok(());
+    }
+
+    let key = if public {
+        "public".to_string()
+    } else if api_key_stdin {
+        read_secret_from_stdin()?
+    } else if let Some(k) = api_key {
+        let t = k.trim();
+        if t.is_empty() {
+            return Err(HarnessError::Validation("API key cannot be empty".into()));
+        }
+        t.to_string()
+    } else if !cli.json && io::stdin().is_terminal() {
+        if let Some(url) = &info.key_url {
+            println!("Get your {} API key at: {url}", info.display());
+        }
+        let k = prompt_secret_masked(&format!("Enter {} API key: ", info.display()))?;
+        if k.is_empty() {
+            return Err(HarnessError::Validation("API key cannot be empty".into()));
+        }
+        k
+    } else {
+        return Err(HarnessError::Validation(
+            "provide --api-key-stdin, --api-key, --public, --oauth, or run in an interactive TTY"
+                .into(),
+        ));
+    };
+
+    let mut store = harness_agent::auth::AuthStore::load(&agent_dir).map_err(map_agent_err)?;
+    let label = public.then(|| "public free tier".to_string());
+    store.set_api_key(&info.name, &key, label);
+    store.save(&agent_dir).map_err(map_agent_err)?;
+    let masked = harness_agent::auth::mask_secret(&key);
+
+    let test_res = if test {
+        let rt =
+            tokio::runtime::Runtime::new().map_err(|e| HarnessError::Runtime(e.to_string()))?;
+        Some(rt.block_on(async {
+            let client = harness_agent::provider::http_client().map_err(map_agent_err)?;
+            harness_agent::auth::test_provider_connection(&client, &reg, &info.name, &agent_dir)
+                .await
+                .map_err(map_agent_err)
+        })?)
+    } else {
+        None
+    };
+
+    let val = json!({
+        "ok": true,
+        "provider": info.name,
+        "displayName": info.display(),
+        "method": if public { "public" } else { "api_key" },
+        "maskedKey": masked,
+        "authFile": harness_agent::auth::AuthStore::path(&agent_dir).display().to_string(),
+        "test": test_res,
+    });
+    let mut human = format!(
+        "Connected {} ({}) — saved to auth.json ({masked}).",
+        info.display(),
+        info.name
+    );
+    if let Some(tr) = &test_res {
+        human.push_str(&format!("\nConnection test: {}", tr.message));
+    }
+    emit_output(cli.json, &val, &human);
+    Ok(())
+}
+
+fn handle_logout_cmd(
+    cli: &Cli,
+    provider: Option<&str>,
+    all: bool,
+    agent_dir_override: Option<&Path>,
+) -> Result<()> {
+    let agent_dir = resolve_agent_dir(agent_dir_override);
+    let reg = harness_agent::model::ModelRegistry::load(&agent_dir).map_err(map_agent_err)?;
+    let mut store = harness_agent::auth::AuthStore::load(&agent_dir).map_err(map_agent_err)?;
+
+    if all {
+        let removed_count = store.clear_all();
+        store.save(&agent_dir).map_err(map_agent_err)?;
+        let val = json!({ "ok": true, "removedCount": removed_count });
+        emit_output(
+            cli.json,
+            &val,
+            &format!("Removed {removed_count} saved credential(s) from auth.json."),
+        );
+        return Ok(());
+    }
+    let Some(target) = provider else {
+        return Err(HarnessError::Validation(
+            "specify a provider name or pass --all".into(),
+        ));
+    };
+    let canonical = reg
+        .canonical_provider_name(target)
+        .unwrap_or(target)
+        .to_string();
+    let removed = store.remove(&canonical) || store.remove(target);
+    if removed {
+        store.save(&agent_dir).map_err(map_agent_err)?;
+    }
+    let val = json!({ "ok": true, "provider": canonical, "removed": removed });
+    let human = if removed {
+        format!("Logged out of {canonical}.")
+    } else {
+        format!("No saved login found for '{canonical}'.")
+    };
+    emit_output(cli.json, &val, &human);
+    Ok(())
+}
+
+fn handle_providers_cmd(cli: &Cli, sub: &ProvidersCmd) -> Result<()> {
+    match sub {
+        ProvidersCmd::List {
+            connected,
+            agent_dir,
+        } => {
+            let dir = resolve_agent_dir(agent_dir.as_deref());
+            let reg = harness_agent::model::ModelRegistry::load(&dir).map_err(map_agent_err)?;
+            let mut statuses = harness_agent::auth::provider_statuses(&reg, &dir);
+            if *connected {
+                statuses.retain(|s| s.connected);
+            }
+            let val = serde_json::to_value(&statuses)
+                .map_err(|e| HarnessError::Validation(e.to_string()))?;
+            let human = harness_agent::auth::format_provider_status_table(&statuses);
+            emit_output(cli.json, &val, &human);
+            Ok(())
+        }
+        ProvidersCmd::Status { agent_dir } => {
+            let dir = resolve_agent_dir(agent_dir.as_deref());
+            let reg = harness_agent::model::ModelRegistry::load(&dir).map_err(map_agent_err)?;
+            let statuses = harness_agent::auth::provider_statuses(&reg, &dir);
+            let val = serde_json::to_value(&statuses)
+                .map_err(|e| HarnessError::Validation(e.to_string()))?;
+            let human = harness_agent::auth::format_provider_status_table(&statuses);
+            emit_output(cli.json, &val, &human);
+            Ok(())
+        }
+        ProvidersCmd::Test {
+            provider,
+            agent_dir,
+        } => {
+            let dir = resolve_agent_dir(agent_dir.as_deref());
+            let reg = harness_agent::model::ModelRegistry::load(&dir).map_err(map_agent_err)?;
+            let targets: Vec<String> = match provider {
+                Some(p) => {
+                    let canon = reg.canonical_provider_name(p).ok_or_else(|| {
+                        HarnessError::Validation(format!("unknown provider '{p}'"))
+                    })?;
+                    vec![canon.to_string()]
+                }
+                None => harness_agent::auth::connected_remote_providers(&reg, &dir)
+                    .into_iter()
+                    .map(|s| s.provider)
+                    .collect(),
+            };
+            if targets.is_empty() {
+                let val = json!({ "results": [] });
+                emit_output(
+                    cli.json,
+                    &val,
+                    "No remote providers connected to test. Run `ohmyfave login` first.",
+                );
+                return Ok(());
+            }
+            let rt =
+                tokio::runtime::Runtime::new().map_err(|e| HarnessError::Runtime(e.to_string()))?;
+            let results = rt.block_on(async {
+                let client = harness_agent::provider::http_client().map_err(map_agent_err)?;
+                let mut out = Vec::new();
+                for t in targets {
+                    out.push(
+                        harness_agent::auth::test_provider_connection(&client, &reg, &t, &dir)
+                            .await
+                            .map_err(map_agent_err)?,
+                    );
+                }
+                Ok::<_, HarnessError>(out)
+            })?;
+            let val = json!({ "results": results });
+            let lines: Vec<String> = results
+                .iter()
+                .map(|r| {
+                    format!(
+                        "  {} {:<18} {}",
+                        if r.ok { "●" } else { "✗" },
+                        r.provider,
+                        r.message
+                    )
+                })
+                .collect();
+            emit_output(
+                cli.json,
+                &val,
+                &format!("Connection test results:\n{}", lines.join("\n")),
+            );
+            Ok(())
+        }
+        ProvidersCmd::Add {
+            name,
+            base_url,
+            api,
+            model,
+            api_key_env,
+            api_key,
+            api_key_stdin,
+            agent_dir,
+        } => {
+            let dir = resolve_agent_dir(agent_dir.as_deref());
+            let parsed_api = harness_agent::model::Api::parse(api).map_err(map_agent_err)?;
+            let spec = harness_agent::model::CustomProviderSpec {
+                name: name.clone(),
+                display_name: Some(name.clone()),
+                base_url: base_url.clone(),
+                api: parsed_api,
+                api_key_env: api_key_env.clone(),
+                default_model: model.clone(),
+                auth_header: harness_agent::model::AuthHeaderStyle::Default,
+                headers: std::collections::BTreeMap::new(),
+                context_window: None,
+                max_tokens: None,
+            };
+            harness_agent::model::ModelRegistry::save_custom_provider(&dir, &spec)
+                .map_err(map_agent_err)?;
+
+            let key = if *api_key_stdin {
+                Some(read_secret_from_stdin()?)
+            } else {
+                api_key.clone().filter(|s| !s.trim().is_empty())
+            };
+            let masked = if let Some(k) = key {
+                let mut store =
+                    harness_agent::auth::AuthStore::load(&dir).map_err(map_agent_err)?;
+                store.set_api_key(name.to_ascii_lowercase(), &k, None);
+                store.save(&dir).map_err(map_agent_err)?;
+                Some(harness_agent::auth::mask_secret(&k))
+            } else {
+                None
+            };
+            let val = json!({
+                "ok": true,
+                "provider": name.to_ascii_lowercase(),
+                "baseUrl": base_url,
+                "api": parsed_api.as_str(),
+                "model": model,
+                "maskedKey": masked,
+            });
+            emit_output(
+                cli.json,
+                &val,
+                &format!(
+                    "Saved custom provider '{}' ({base_url}).",
+                    name.to_ascii_lowercase()
+                ),
+            );
+            Ok(())
+        }
+        ProvidersCmd::Import {
+            provider,
+            agent_dir,
+        } => {
+            let dir = resolve_agent_dir(agent_dir.as_deref());
+            let reg = harness_agent::model::ModelRegistry::load(&dir).map_err(map_agent_err)?;
+            let home = harness_agent::settings::home_dir();
+            let report = harness_agent::auth::import_external_credentials(
+                &home,
+                &dir,
+                &reg,
+                provider.as_deref(),
+            )
+            .map_err(map_agent_err)?;
+            let val = serde_json::to_value(&report)
+                .map_err(|e| HarnessError::Validation(e.to_string()))?;
+            let human = if report.imported.is_empty() {
+                "No external CLI credentials found to import.".to_string()
+            } else {
+                let lines: Vec<String> = report
+                    .imported
+                    .iter()
+                    .map(|c| {
+                        format!(
+                            "  ● {} ({}) from {}",
+                            c.provider, c.masked_key, c.source_name
+                        )
+                    })
+                    .collect();
+                format!(
+                    "Imported {} provider(s):\n{}",
+                    report.imported.len(),
+                    lines.join("\n")
+                )
+            };
+            emit_output(cli.json, &val, &human);
+            Ok(())
+        }
+    }
+}
+
+fn handle_structure_cmd(cli: &Cli, sub: &StructureCmd) -> Result<()> {
+    match sub {
+        StructureCmd::Map {
+            dir,
+            max_depth,
+            max_tokens,
+            role,
+        } => {
+            let parsed_role = role.as_deref().map(str::parse::<Role>).transpose()?;
+            let opts = FolderScanOptions {
+                max_depth: *max_depth,
+                ..FolderScanOptions::default()
+            };
+            let idx = FolderStructureIndex::scan(dir, &opts)?;
+            let map = idx.render_compact_map(*max_tokens, parsed_role);
+            let report = idx.audit(parsed_role);
+            let val = json!({
+                "root": idx.root.display().to_string(),
+                "total_folders": report.total_folders,
+                "documented_folders": report.documented_folders,
+                "coverage_pct": report.coverage_pct,
+                "raw_baseline_est_tokens": report.raw_baseline_est_tokens,
+                "compact_map_est_tokens": report.compact_map_est_tokens,
+                "token_reduction_pct": report.token_reduction_pct,
+                "token_estimator": report.token_estimator,
+                "map": map,
+            });
+            let human = format!(
+                "Folder Map ({}/{} documented, {:.1}% coverage | ~{} vs {} raw est tokens, {:.1}% reduction):\n\n{map}",
+                report.documented_folders,
+                report.total_folders,
+                report.coverage_pct,
+                report.compact_map_est_tokens,
+                report.raw_baseline_est_tokens,
+                report.token_reduction_pct,
+            );
+            emit_output(cli.json, &val, human.trim_end());
+            Ok(())
+        }
+        StructureCmd::Audit {
+            dir,
+            max_depth,
+            strict,
+            role,
+        } => {
+            let parsed_role = role.as_deref().map(str::parse::<Role>).transpose()?;
+            let opts = FolderScanOptions {
+                max_depth: *max_depth,
+                ..FolderScanOptions::default()
+            };
+            let idx = FolderStructureIndex::scan(dir, &opts)?;
+            let report = idx.audit(parsed_role);
+            let val = serde_json::to_value(&report)
+                .map_err(|e| HarnessError::Validation(e.to_string()))?;
+            let mut human = format!(
+                "Structure Audit: {} ({}/{} documented, {:.1}% coverage)\n\
+                 - Missing guides: {}\n\
+                 - Empty guides:   {}\n\
+                 - Oversized (>12KB): {}\n\
+                 - Broken links:   {}\n\
+                 - Token footprint: ~{} compact vs ~{} raw ({:.1}% reduction, {})\n",
+                if report.passed { "PASS" } else { "FAIL" },
+                report.documented_folders,
+                report.total_folders,
+                report.coverage_pct,
+                report.missing_guide_folders,
+                report.empty_guide_folders,
+                report.oversized_guide_folders,
+                report.broken_link_count,
+                report.compact_map_est_tokens,
+                report.raw_baseline_est_tokens,
+                report.token_reduction_pct,
+                report.token_estimator,
+            );
+            if !report.by_role_missing.is_empty() {
+                human.push_str("\nMissing by owner role:\n");
+                for (r, folders) in &report.by_role_missing {
+                    human.push_str(&format!("  {r}: {}\n", folders.join(", ")));
+                }
+            }
+            if !report.findings.is_empty() {
+                human.push_str("\nFindings (up to 30):\n");
+                for f in report.findings.iter().take(30) {
+                    human.push_str(&format!("  [{:?}] {}: {}\n", f.kind, f.folder, f.detail));
+                }
+            }
+            emit_output(cli.json, &val, human.trim_end());
+            if *strict && !report.passed {
+                return Err(HarnessError::Validation(format!(
+                    "folder structure audit failed: {} missing, {} empty, {} broken link(s)",
+                    report.missing_guide_folders,
+                    report.empty_guide_folders,
+                    report.broken_link_count
+                )));
+            }
+            Ok(())
+        }
+        StructureCmd::Scaffold {
+            dir,
+            max_depth,
+            role,
+            apply,
+        } => {
+            let parsed_role = role.as_deref().map(str::parse::<Role>).transpose()?;
+            let report = scaffold_missing_folder_guides(
+                dir,
+                &ScaffoldFolderDocsOptions {
+                    dry_run: !*apply,
+                    role_filter: parsed_role,
+                    max_depth: *max_depth,
+                },
+            )?;
+            let val = serde_json::to_value(&report)
+                .map_err(|e| HarnessError::Validation(e.to_string()))?;
+            let mode = if report.dry_run { "DRY-RUN" } else { "APPLIED" };
+            let mut human = format!(
+                "Structure Scaffold [{mode}]: {} planned, {} written, {} out-of-scope, {} existing kept\n",
+                report.planned_files.len(),
+                report.written_files.len(),
+                report.skipped_out_of_scope.len(),
+                report.skipped_existing
+            );
+            for pf in &report.planned_files {
+                human.push_str(&format!("  + {} ({} bytes)\n", pf.relative_path, pf.bytes));
+            }
+            if !report.skipped_out_of_scope.is_empty() {
+                human.push_str(&format!(
+                    "  ! Skipped out-of-scope for role: {}\n",
+                    report.skipped_out_of_scope.join(", ")
+                ));
+            }
+            emit_output(cli.json, &val, human.trim_end());
+            Ok(())
+        }
+    }
 }
 
 pub fn main_entry() -> ExitCode {

@@ -1,0 +1,9 @@
+name = "verification-and-evidence-gate"
+version = "1.0.0"
+provenance = "harness-curated-universal"
+skill_md_sha256 = "2c40d7c687614ca901e87e8dbf174e387ee9a63ead5f1971c3b309a6ab1b3397"
+compatible_roles = ["project-manager", "back-end", "front-end", "testing", "reviewer", "security", "devops", "god-mode"]
+tags = ["verification", "evidence", "quality-gate", "universal"]
+required_capabilities = ["read_project_source"]
+allowed_resource_paths = []
+trusted = true

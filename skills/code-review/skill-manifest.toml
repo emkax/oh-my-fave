@@ -1,7 +1,7 @@
 name = "code-review"
 version = "1.0.0"
 provenance = "harness-curated-post-mvp"
-skill_md_sha256 = "5d3e424f5d7c632f3d55eda3ab1565958e8764f7c5c6022cfe14bc2dd8629595"
+skill_md_sha256 = "26832dc7605f2e77c0121b698f4c60ee3be25332613db4119e830a9fc22e9426"
 compatible_roles = ["reviewer", "god-mode"]
 tags = ["review", "diff", "audit"]
 required_capabilities = ["review_diff"]

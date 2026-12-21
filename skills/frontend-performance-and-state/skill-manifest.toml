@@ -1,0 +1,9 @@
+name = "frontend-performance-and-state"
+version = "1.0.0"
+provenance = "harness-curated-specialist"
+skill_md_sha256 = "c3b36b1fe176c77a111659c736701562ddce7b46ccaf4b878379c5f047c44719"
+compatible_roles = ["front-end", "god-mode"]
+tags = ["frontend", "performance", "state", "bundle", "react"]
+required_capabilities = ["write_frontend_source", "run_scoped_command"]
+allowed_resource_paths = []
+trusted = true

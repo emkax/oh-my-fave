@@ -1,0 +1,9 @@
+name = "backend-performance-profiling"
+version = "1.0.0"
+provenance = "harness-curated-specialist"
+skill_md_sha256 = "0604743d5bcc811c54b26565ec317c2f48213180891a0feb59456fd409cf8dd4"
+compatible_roles = ["back-end", "god-mode"]
+tags = ["backend", "performance", "profiling", "sql", "caching"]
+required_capabilities = ["write_backend_source", "run_scoped_command"]
+allowed_resource_paths = []
+trusted = true

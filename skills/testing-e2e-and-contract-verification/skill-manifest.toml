@@ -1,0 +1,9 @@
+name = "testing-e2e-and-contract-verification"
+version = "1.0.0"
+provenance = "harness-curated-specialist"
+skill_md_sha256 = "9f1817074b2d198075a8e652179ec4c59d1b4dad7a3e6cca9120868976daeb5a"
+compatible_roles = ["testing", "god-mode"]
+tags = ["testing", "e2e", "contract", "schema", "integration"]
+required_capabilities = ["write_test_artifacts", "run_scoped_command"]
+allowed_resource_paths = []
+trusted = true

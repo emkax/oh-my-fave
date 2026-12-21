@@ -1,0 +1,9 @@
+name = "pm-architecture-and-contracts"
+version = "1.0.0"
+provenance = "harness-curated-specialist"
+skill_md_sha256 = "4e6a54214738ce198081105e6c4e60a37cafca0f1152b2bfea21c75728e40892"
+compatible_roles = ["project-manager", "god-mode"]
+tags = ["architecture", "contracts", "openapi", "data-model", "adr"]
+required_capabilities = ["write_planning_artifacts", "propose_shared_contract"]
+allowed_resource_paths = []
+trusted = true

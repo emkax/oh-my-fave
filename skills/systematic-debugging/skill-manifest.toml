@@ -1,0 +1,9 @@
+name = "systematic-debugging"
+version = "1.0.0"
+provenance = "harness-curated-universal"
+skill_md_sha256 = "e55a3a40266d062c970d9c9be1650d3c83632353d7e23fa7c2f3efc19ae01d0d"
+compatible_roles = ["project-manager", "back-end", "front-end", "testing", "reviewer", "security", "devops", "god-mode"]
+tags = ["debugging", "root-cause", "regression", "universal"]
+required_capabilities = ["read_project_source"]
+allowed_resource_paths = []
+trusted = true

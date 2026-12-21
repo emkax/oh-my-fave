@@ -1,7 +1,7 @@
 name = "frontend-ui-states"
 version = "1.0.0"
 provenance = "harness-curated-starter"
-skill_md_sha256 = "343e3df2babd88b924de1b796daeb4c6a6ca28545371aeaafd3b74bcc914e6ae"
+skill_md_sha256 = "eddbaf51b3f61ed1b7f1d1f7aeb63de243f9dde9a02cb359c44adee7193d3a15"
 compatible_roles = ["front-end", "god-mode"]
 tags = ["ui", "frontend", "accessibility", "states"]
 required_capabilities = ["write_frontend_source"]

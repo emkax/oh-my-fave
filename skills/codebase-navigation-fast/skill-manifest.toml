@@ -1,0 +1,9 @@
+name = "codebase-navigation-fast"
+version = "1.0.0"
+provenance = "harness-curated-universal"
+skill_md_sha256 = "91f2291915d33c4c0f67d47881f3afcce036fb247d274a46b2982857f92099ae"
+compatible_roles = ["project-manager", "back-end", "front-end", "testing", "reviewer", "security", "devops", "god-mode"]
+tags = ["navigation", "search", "tokens", "fast", "universal"]
+required_capabilities = ["read_project_source"]
+allowed_resource_paths = []
+trusted = true

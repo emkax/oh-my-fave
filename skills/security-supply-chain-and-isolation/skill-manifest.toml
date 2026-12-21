@@ -1,0 +1,9 @@
+name = "security-supply-chain-and-isolation"
+version = "1.0.0"
+provenance = "harness-curated-specialist"
+skill_md_sha256 = "91e165ed5af6556d1fe3f03cc84004344022552deb3594f49765236ec2b5b1f2"
+compatible_roles = ["security", "god-mode"]
+tags = ["security", "supply-chain", "isolation", "prompt-injection"]
+required_capabilities = ["run_security_audit"]
+allowed_resource_paths = []
+trusted = true

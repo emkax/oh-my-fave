@@ -32,33 +32,71 @@ fn demo_app_dir() -> PathBuf {
 #[test]
 fn starter_skills_load_enforce_role_scope_budget_and_god_mode_catalog() {
     let reg = SkillRegistry::load_from_dir(&repo_skills_dir()).unwrap();
-    assert_eq!(reg.len(), 11);
+    assert_eq!(reg.len(), 29);
 
     let profiles = RoleProfile::load_embedded_defaults().unwrap();
     let be_profile = &profiles[&Role::BackEnd];
     let gm_profile = &profiles[&Role::GodMode];
 
-    // Back-end selects backend skills only; cannot load PM or testing skills.
+    // Back-end selects 7 universal + 4 backend skills only; cannot load PM or frontend skills.
     let be_sel = reg.select_descriptions(Role::BackEnd, be_profile, &["api", "backend"], 2000);
-    assert_eq!(be_sel.selected.len(), 2);
+    assert_eq!(be_sel.selected.len(), 11);
+    assert!(be_sel.selected.iter().any(|s| s.name == "folder-md-docs"));
+    assert!(
+        be_sel
+            .selected
+            .iter()
+            .any(|s| s.name == "systematic-debugging")
+    );
+    assert!(
+        be_sel
+            .selected
+            .iter()
+            .any(|s| s.name == "backend-concurrency-and-resilience")
+    );
     assert!(be_sel.omitted_skills.is_empty());
     assert!(
         reg.load_skill_body(Role::BackEnd, be_profile, "backend-api-design")
             .is_ok()
     );
+    assert!(
+        reg.load_skill_body(Role::BackEnd, be_profile, "folder-md-docs")
+            .unwrap()
+            .contains("README.md")
+    );
     assert!(matches!(
         reg.load_skill_body(Role::BackEnd, be_profile, "pm-requirements"),
         Err(HarnessError::PolicyDenied(_))
     ));
+    assert!(matches!(
+        reg.load_skill_body(Role::BackEnd, be_profile, "frontend-ui-states"),
+        Err(HarnessError::PolicyDenied(_))
+    ));
 
-    // Tiny token budget (50 tokens) fits 1 skill (~42 est tokens) and reports 1 omitted skill.
+    // Tiny token budget (50 tokens) fits 1 skill and reports the other 10 omitted.
     let capped = reg.select_descriptions(Role::BackEnd, be_profile, &["api"], 50);
     assert_eq!(capped.selected.len(), 1);
-    assert_eq!(capped.omitted_skills.len(), 1);
+    assert_eq!(capped.omitted_skills.len(), 10);
 
-    // God Mode sees full approved catalog metadata without needing specialist write caps.
+    // Every specialist role receives all 7 universal skills + at least 2 role-specific skills.
+    for role in Role::ALL {
+        let sel = reg.select_descriptions(role, &profiles[&role], &[], 2000);
+        assert!(
+            sel.selected.len() >= 9,
+            "role {role} expected >=9 skills, got {}",
+            sel.selected.len()
+        );
+        assert!(
+            sel.omitted_skills.is_empty(),
+            "role {role} exceeded 2000-token description budget: {:?}",
+            sel.omitted_skills
+        );
+    }
+
+    // God Mode sees full approved 29-skill catalog metadata inside the default 2000-token budget.
     let gm_sel = reg.select_descriptions(Role::GodMode, gm_profile, &["orchestration"], 2000);
-    assert_eq!(gm_sel.selected.len(), 11);
+    assert_eq!(gm_sel.selected.len(), 29);
+    assert!(gm_sel.omitted_skills.is_empty());
 }
 
 #[test]

@@ -1,0 +1,9 @@
+name = "devops-ci-reproducibility-and-release"
+version = "1.0.0"
+provenance = "harness-curated-specialist"
+skill_md_sha256 = "89e51c4043f9f61bcf5738f1f03ff279dc8bb43e9d6ab12721fa6b74065eb007"
+compatible_roles = ["devops", "god-mode"]
+tags = ["devops", "ci", "reproducibility", "release", "rollback"]
+required_capabilities = ["preview_infra"]
+allowed_resource_paths = []
+trusted = true

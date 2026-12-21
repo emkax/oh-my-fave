@@ -1,0 +1,9 @@
+name = "structured-handoff-and-escalation"
+version = "1.0.0"
+provenance = "harness-curated-universal"
+skill_md_sha256 = "4286e878d9d31af0972f40989b8627edd1068fe1da35d8d288881db5a7c7d3d3"
+compatible_roles = ["project-manager", "back-end", "front-end", "testing", "reviewer", "security", "devops", "god-mode"]
+tags = ["handoff", "escalation", "policy", "universal"]
+required_capabilities = ["read_project_source"]
+allowed_resource_paths = []
+trusted = true

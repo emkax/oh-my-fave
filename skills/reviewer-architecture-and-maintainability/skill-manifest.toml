@@ -1,0 +1,9 @@
+name = "reviewer-architecture-and-maintainability"
+version = "1.0.0"
+provenance = "harness-curated-specialist"
+skill_md_sha256 = "783db505e8a7a887635a8d3aa86d2a705ad8d83dcbacff2954ffdabd363ac5b1"
+compatible_roles = ["reviewer", "god-mode"]
+tags = ["review", "architecture", "maintainability", "adr", "compatibility"]
+required_capabilities = ["review_diff"]
+allowed_resource_paths = []
+trusted = true

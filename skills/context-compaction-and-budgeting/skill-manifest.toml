@@ -1,0 +1,9 @@
+name = "context-compaction-and-budgeting"
+version = "1.0.0"
+provenance = "harness-curated-universal"
+skill_md_sha256 = "33ff98a7d2cd7c15c346cf794ed2c6148a12a4e8f5f2a85bb75978188e90878b"
+compatible_roles = ["project-manager", "back-end", "front-end", "testing", "reviewer", "security", "devops", "god-mode"]
+tags = ["tokens", "compaction", "budget", "context", "universal"]
+required_capabilities = ["read_project_source"]
+allowed_resource_paths = []
+trusted = true

@@ -1,0 +1,9 @@
+name = "testing-adversarial-and-regression"
+version = "1.0.0"
+provenance = "harness-curated-specialist"
+skill_md_sha256 = "9b7637935496aaded66af755208414836dbedac2d5bd04616697438dc7ce9e4b"
+compatible_roles = ["testing", "god-mode"]
+tags = ["testing", "adversarial", "negative", "regression", "structure"]
+required_capabilities = ["write_test_artifacts", "run_scoped_command"]
+allowed_resource_paths = []
+trusted = true

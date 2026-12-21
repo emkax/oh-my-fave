@@ -1,0 +1,9 @@
+name = "folder-md-docs"
+version = "1.0.0"
+provenance = "harness-curated-starter"
+skill_md_sha256 = "b8a79be50f595f4b7a75e8c2d7a56416224e35a8b733935986c26b2f55958f3b"
+compatible_roles = ["project-manager", "back-end", "front-end", "testing", "reviewer", "security", "devops", "god-mode"]
+tags = ["docs", "documentation", "folders", "markdown", "structure"]
+required_capabilities = ["read_project_source"]
+allowed_resource_paths = []
+trusted = true

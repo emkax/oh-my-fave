@@ -1,0 +1,9 @@
+name = "god-mode-conflict-and-recovery"
+version = "1.0.0"
+provenance = "harness-curated-specialist"
+skill_md_sha256 = "e030bedcce1ea6f87972159ca9d7defab965b835f26b0094ac09b36bf6796203"
+compatible_roles = ["god-mode"]
+tags = ["god-mode", "recovery", "conflict", "reconciliation", "orchestration"]
+required_capabilities = ["schedule_delegation", "inspect_catalog"]
+allowed_resource_paths = []
+trusted = true

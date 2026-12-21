@@ -1,0 +1,9 @@
+name = "backend-concurrency-and-resilience"
+version = "1.0.0"
+provenance = "harness-curated-specialist"
+skill_md_sha256 = "241b7804ffb55037236e8cbd25fbb3645cf688a6c7c93801d7f2a1a2d9ba20e7"
+compatible_roles = ["back-end", "god-mode"]
+tags = ["backend", "concurrency", "async", "resilience", "outbox"]
+required_capabilities = ["write_backend_source"]
+allowed_resource_paths = []
+trusted = true

@@ -1,7 +1,7 @@
 name = "devops-preview"
 version = "1.0.0"
 provenance = "harness-curated-post-mvp"
-skill_md_sha256 = "2569dc83fab43dc3a0f42287c91eedf054792528111a20960dfeeb0d925a466b"
+skill_md_sha256 = "17f9f3f43bdd0a369e0584a9d73507645ee988710079ced51970d3b69edbf117"
 compatible_roles = ["devops", "god-mode"]
 tags = ["devops", "infra", "preview"]
 required_capabilities = ["preview_infra"]

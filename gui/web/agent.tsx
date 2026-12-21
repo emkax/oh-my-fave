@@ -3,18 +3,26 @@
 
 import type { CSSProperties, JSX } from 'preact';
 import { useState } from 'preact/hooks';
-import { api } from './api.ts';
+import { api, q } from './api.ts';
+import {
+  QUICK_SLASH_COMMANDS,
+  relativeSkillPath,
+  sendAgentCommand,
+  type SkillSummary,
+} from './commands.ts';
 import { newTerminal } from './panel.tsx';
 import {
   notify,
   openArtifact,
+  openFile,
+  paletteOpen,
   ROLE_INFO,
   ROLES,
   selectedRole,
   showManager,
   status,
 } from './state.ts';
-import { CliLine, Empty, humanize, Icon, RoleChip, StateBadge, timeAgo, useApi } from './ui.tsx';
+import { copyText, humanize, Icon, RoleChip, StateBadge, timeAgo, useApi } from './ui.tsx';
 
 export interface WorkflowDef {
   id: string;
@@ -169,10 +177,14 @@ export function WorkflowLauncher({ initial, onStarted }: { initial?: string; onS
           <Icon name="shield" /> {ROLE_INFO[role]?.label} cannot run /{command}. Pick one of the eligible roles above; the Rust policy engine would refuse it.
         </div>
       ) : null}
-      <CliLine cli={preview} />
-      <button class="btn primary" disabled={busy || !allowed || eligible.length === 0} onClick={() => void start()}>
-        <Icon name={busy ? 'loading' : 'play'} class={busy ? 'codicon-modifier-spin' : ''} /> Run /{command} as {ROLE_INFO[role]?.label}
-      </button>
+      <div class="row gap">
+        <button class="btn primary grow" disabled={busy || !allowed || eligible.length === 0} onClick={() => void start()}>
+          <Icon name={busy ? 'loading' : 'play'} class={busy ? 'codicon-modifier-spin' : ''} /> Run /{command} as {ROLE_INFO[role]?.label}
+        </button>
+        <button class="icon-btn" title={`Copy CLI: ${preview}`} aria-label="Copy equivalent CLI command" onClick={() => copyText(preview, 'Command copied')}>
+          <Icon name="terminal" />
+        </button>
+      </div>
     </div>
   );
 }
@@ -180,14 +192,24 @@ export function WorkflowLauncher({ initial, onStarted }: { initial?: string; onS
 export function AgentPanel(): JSX.Element {
   const role = selectedRole.value;
   const info = ROLE_INFO[role];
+  const [skillFilter, setSkillFilter] = useState('');
   const { data: runs } = useApi<WorkflowRun[]>('/api/workflow-runs');
+  const { data: skills } = useApi<SkillSummary[]>(`/api/skills${q({ role })}`, [role]);
   const recent = (runs ?? []).slice(0, 6);
-  const piFound = status.value?.version?.pinned_pi_version;
+  const ws = status.value?.workspace ?? '';
+  const needle = skillFilter.trim().toLowerCase();
+  const visibleSkills = (skills ?? [])
+    .filter((s) => !needle || s.name.toLowerCase().includes(needle) || s.description.toLowerCase().includes(needle))
+    .slice(0, 12);
+
   return (
     <div class="agent-panel">
       <div class="side-header">
         <span>Agent</span>
         <div class="side-actions">
+          <button class="icon-btn" title="Open Command & Skill Palette (Ctrl+K)" aria-label="Open Command & Skill Palette" onClick={() => (paletteOpen.value = 'all')}>
+            <Icon name="search" />
+          </button>
           <button class="icon-btn" title="Open Agent Manager" aria-label="Open Agent Manager" onClick={() => showManager('agents')}>
             <Icon name="layout" />
           </button>
@@ -198,56 +220,130 @@ export function AgentPanel(): JSX.Element {
         <div class="agent-role-card" style={{ '--role': info?.color } as CSSProperties}>
           <div class="row gap">
             <RoleChip role={role} />
+            <span class="grow" />
+            <button class="icon-btn" title="Skills & Permissions for this role" aria-label="Role permissions" onClick={() => showManager('context')}>
+              <Icon name="shield" />
+            </button>
           </div>
           <div class="muted small">{info?.summary}</div>
-          <div class="row gap wrap">
-            <button class="btn primary" onClick={() => void newTerminal('agent', role)} title="Opens the TUI for this role and launches guarded interactive Pi">
-              <Icon name="hubot" /> Launch agent
+          <div class="row gap">
+            <button class="btn primary grow" onClick={() => void newTerminal('agent', role)} title={`Open native Rust agent terminal as ${info?.label ?? role}`}>
+              <Icon name="hubot" /> Launch {info?.short ?? role}
             </button>
-            <button class="btn" onClick={() => showManager('context')}>
-              <Icon name="shield" /> Permissions
+            <button class="btn" onClick={() => void sendAgentCommand('/login', { role, execute: true })} title="Connect a provider (/login)">
+              <Icon name="key" /> /login
             </button>
-          </div>
-          <div class="muted small">
-            Runs Pi {piFound ?? '0.85.1'} with --no-builtin-tools --no-extensions --no-skills --offline through a per-session gateway. Model prompting needs a provider key.
           </div>
         </div>
-        <div class="side-section-title">Run a workflow</div>
-        <WorkflowLauncher />
+
         <div class="side-section-title">
-          Recent runs
-          <button class="link" onClick={() => showManager('workflows')}>
+          Quick / Triggers
+          <button class="link" onClick={() => (paletteOpen.value = 'commands')}>
             All
           </button>
         </div>
-        {recent.length === 0 ? <Empty icon="history" title="No workflow runs yet" /> : null}
-        {recent.map((r) => (
-          <div key={r.run_id} class="mini-run" onClick={() => showManager('workflows')}>
-            <div class="row gap">
-              <code>/{r.resolved_command}</code>
-              <StateBadge state={r.state} />
-              <span class="grow" />
-              <span class="muted small">{timeAgo(r.created_at)}</span>
-            </div>
-            <div class="muted small ellipsis">{r.summary}</div>
-            {r.artifact_paths?.length ? (
-              <div class="row gap wrap">
-                {r.artifact_paths.slice(0, 3).map((p) => (
+        <div class="quick-strip">
+          {QUICK_SLASH_COMMANDS.map((cmd) => (
+            <button
+              key={cmd}
+              class={`cmd-chip ${cmd === '/login' ? 'accent' : ''}`}
+              onClick={() => void sendAgentCommand(cmd, { role, execute: true })}
+              title={`Run ${cmd} in ${info?.label ?? role} terminal`}
+            >
+              {cmd}
+            </button>
+          ))}
+        </div>
+
+        <div class="side-section-title">
+          Skills for {info?.short ?? role} <span class="count">{skills?.length ?? 0}</span>
+          <button class="link" onClick={() => (paletteOpen.value = 'skills')}>
+            Browse all
+          </button>
+        </div>
+        <div class="gap-sm" style={{ marginBottom: '6px' }}>
+          <input
+            style={{ width: '100%' }}
+            value={skillFilter}
+            placeholder="Filter skills…"
+            onInput={(e) => setSkillFilter(e.currentTarget.value)}
+            aria-label="Filter role skills"
+          />
+        </div>
+        <div class="skill-list">
+          {visibleSkills.map((s) => {
+            const rel = relativeSkillPath(s.skill_dir, ws);
+            return (
+              <div
+                key={s.name}
+                class="skill-row"
+                title={`Run /skill:${s.name}`}
+                onClick={() => void sendAgentCommand(`/skill:${s.name}`, { role, execute: true })}
+              >
+                <div class="skill-row-main">
+                  <span class="skill-row-name">/skill:{s.name}</span>
+                  <span class="skill-row-desc">{s.description}</span>
+                </div>
+                <span class="token-pill">~{s.estimated_tokens}t</span>
+                {rel ? (
                   <button
-                    key={p}
-                    class="link small"
+                    class="icon-btn"
+                    title={`Open ${rel}/SKILL.md`}
+                    aria-label={`Open ${s.name} SKILL.md`}
                     onClick={(e) => {
                       e.stopPropagation();
-                      openArtifact(p);
+                      openFile(`${rel}/SKILL.md`);
                     }}
                   >
-                    <Icon name="output" /> {p.split('/').pop()}
+                    <Icon name="book" />
                   </button>
-                ))}
+                ) : null}
               </div>
-            ) : null}
-          </div>
-        ))}
+            );
+          })}
+          {skills && visibleSkills.length === 0 ? <div class="muted small pad">No matching skills.</div> : null}
+        </div>
+
+        <div class="side-section-title">Run a workflow</div>
+        <WorkflowLauncher />
+
+        {recent.length > 0 ? (
+          <>
+            <div class="side-section-title">
+              Recent runs
+              <button class="link" onClick={() => showManager('workflows')}>
+                All
+              </button>
+            </div>
+            {recent.map((r) => (
+              <div key={r.run_id} class="mini-run" onClick={() => showManager('workflows')}>
+                <div class="row gap">
+                  <code>/{r.resolved_command}</code>
+                  <StateBadge state={r.state} />
+                  <span class="grow" />
+                  <span class="muted small">{timeAgo(r.created_at)}</span>
+                </div>
+                <div class="muted small ellipsis">{r.summary}</div>
+                {r.artifact_paths?.length ? (
+                  <div class="row gap wrap">
+                    {r.artifact_paths.slice(0, 3).map((p) => (
+                      <button
+                        key={p}
+                        class="link small"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openArtifact(p);
+                        }}
+                      >
+                        <Icon name="output" /> {p.split('/').pop()}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ))}
+          </>
+        ) : null}
       </div>
     </div>
   );

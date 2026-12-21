@@ -1,9 +1,30 @@
 // Modal dialogs and toast notifications.
 
 import type { JSX } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
-import { api } from './api.ts';
-import { bumpState, confirmRequest, dismiss, notify, promptRequest, refreshStatus, settingsOpen, status, toasts } from './state.ts';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { api, q } from './api.ts';
+import { relativeSkillPath, sendAgentCommand, SLASH_COMMANDS, type SkillSummary } from './commands.ts';
+import { newTerminal } from './panel.tsx';
+import {
+  bumpState,
+  confirmRequest,
+  dismiss,
+  launcherCommand,
+  notify,
+  openFile,
+  paletteOpen,
+  promptRequest,
+  refreshStatus,
+  ROLE_INFO,
+  ROLES,
+  selectedRole,
+  settingsOpen,
+  showManager,
+  status,
+  surface,
+  toasts,
+  workflowsTab,
+} from './state.ts';
 import { CliLine, copyText, Icon } from './ui.tsx';
 
 function useEscape(onEscape: () => void): void {
@@ -317,9 +338,392 @@ function SettingsDialog(): JSX.Element | null {
   );
 }
 
+type PaletteTab = 'all' | 'commands' | 'skills' | 'workflows' | 'files';
+
+interface PaletteWorkflowDef {
+  command: string;
+  wf_id: string;
+  summary: string;
+  eligible_roles: string[];
+}
+
+interface PaletteEntry {
+  id: string;
+  kind: 'command' | 'skill' | 'workflow' | 'file' | 'role' | 'action';
+  icon: string;
+  title: string;
+  desc: string;
+  badge?: string;
+  search: string;
+  skillPath?: string | null;
+  run: () => void;
+}
+
+const PALETTE_TABS: Array<[PaletteTab, string]> = [
+  ['all', 'All'],
+  ['commands', '/ Commands'],
+  ['skills', 'Skills'],
+  ['workflows', 'Workflows'],
+  ['files', 'Files'],
+];
+
+function CommandPalette(): JSX.Element | null {
+  const open = paletteOpen.value;
+  const [tab, setTab] = useState<PaletteTab>('all');
+  const [query, setQuery] = useState('');
+  const [allRoles, setAllRoles] = useState(false);
+  const [active, setActive] = useState(0);
+  const [skills, setSkills] = useState<SkillSummary[]>([]);
+  const [workflows, setWorkflows] = useState<PaletteWorkflowDef[]>([]);
+  const [files, setFiles] = useState<string[]>([]);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const role = selectedRole.value;
+  const ws = status.value?.workspace ?? '';
+
+  useEffect(() => {
+    if (!open) return;
+    setTab(open);
+    setQuery('');
+    setActive(0);
+    setTimeout(() => inputRef.current?.focus(), 0);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    const skillUrl = allRoles ? '/api/skills' : `/api/skills${q({ role })}`;
+    void api.get<SkillSummary[]>(skillUrl).then((r) => {
+      if (live && r.ok && Array.isArray(r.data)) setSkills(r.data);
+    });
+    return () => {
+      live = false;
+    };
+  }, [open, role, allRoles]);
+
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    void api.get<{ workflows?: PaletteWorkflowDef[] }>('/api/workflows').then((r) => {
+      if (live && r.ok && Array.isArray(r.data?.workflows)) setWorkflows(r.data!.workflows!);
+    });
+    void api.get<{ files?: string[] }>('/api/fs/files').then((r) => {
+      if (live && r.ok && Array.isArray(r.data?.files)) setFiles(r.data!.files!);
+    });
+    return () => {
+      live = false;
+    };
+  }, [open]);
+
+  const close = (): void => {
+    paletteOpen.value = null;
+  };
+
+  useEscape(() => open && close());
+
+  const entries = useMemo<PaletteEntry[]>(() => {
+    if (!open) return [];
+    const raw = query.trim();
+    const lower = raw.toLowerCase();
+    let effectiveTab: PaletteTab = tab;
+    let filterText = lower;
+    let onlyRoles = false;
+
+    if (lower.startsWith('@')) {
+      onlyRoles = true;
+      filterText = lower.slice(1).trim();
+    } else if (lower.startsWith('#')) {
+      effectiveTab = 'skills';
+      filterText = lower.slice(1).trim();
+    } else if (lower.startsWith('skill:')) {
+      effectiveTab = 'skills';
+      filterText = lower.slice(6).trim();
+    } else if (lower.startsWith('/') && effectiveTab === 'all') {
+      effectiveTab = 'commands';
+      filterText = lower.slice(1).trim();
+    }
+
+    const out: PaletteEntry[] = [];
+
+    if (onlyRoles) {
+      for (const r of ROLES) {
+        const info = ROLE_INFO[r]!;
+        out.push({
+          id: `role:${r}`,
+          kind: 'role',
+          icon: 'hubot',
+          title: `@${r}`,
+          desc: `${info.label} — ${info.summary}`,
+          badge: r === role ? 'active' : 'role',
+          search: `${r} ${info.label} ${info.summary}`.toLowerCase(),
+          run: () => {
+            selectedRole.value = r;
+            notify('info', `Active role set to ${info.label}`);
+          },
+        });
+      }
+    } else {
+      const wantCmds = effectiveTab === 'all' || effectiveTab === 'commands';
+      const wantSkills = effectiveTab === 'all' || effectiveTab === 'skills';
+      const wantWfs = effectiveTab === 'all' || effectiveTab === 'workflows' || (effectiveTab === 'commands' && raw.startsWith('/'));
+      const wantFiles = effectiveTab === 'all' || effectiveTab === 'files';
+
+      if (wantCmds) {
+        for (const c of SLASH_COMMANDS) {
+          out.push({
+            id: `cmd:${c.command}`,
+            kind: 'command',
+            icon: c.icon,
+            title: c.label,
+            desc: c.summary,
+            badge: c.category,
+            search: `${c.command} ${c.summary} ${c.category}`.toLowerCase(),
+            run: () => void sendAgentCommand(c.command, { role, execute: c.execute }),
+          });
+        }
+      }
+
+      if (wantSkills) {
+        for (const s of skills) {
+          const rel = relativeSkillPath(s.skill_dir, ws);
+          out.push({
+            id: `skill:${s.name}`,
+            kind: 'skill',
+            icon: 'library',
+            title: `/skill:${s.name}`,
+            desc: s.description,
+            badge: `~${s.estimated_tokens}t`,
+            search: `${s.name} ${s.description} ${s.tags.join(' ')}`.toLowerCase(),
+            skillPath: rel ? `${rel}/SKILL.md` : null,
+            run: () => void sendAgentCommand(`/skill:${s.name}`, { role, execute: true }),
+          });
+        }
+      }
+
+      if (wantWfs) {
+        for (const w of workflows) {
+          out.push({
+            id: `wf:${w.command}`,
+            kind: 'workflow',
+            icon: 'symbol-event',
+            title: `/${w.command}`,
+            desc: w.summary,
+            badge: w.wf_id,
+            search: `${w.command} ${w.wf_id} ${w.summary}`.toLowerCase(),
+            run: () => {
+              launcherCommand.value = w.command;
+              workflowsTab.value = 'catalog';
+              showManager('workflows');
+            },
+          });
+        }
+      }
+
+      if (effectiveTab === 'all') {
+        out.push(
+          {
+            id: 'act:launch',
+            kind: 'action',
+            icon: 'hubot',
+            title: `Launch ${ROLE_INFO[role]?.label ?? role} agent`,
+            desc: 'Open a new native Rust agent terminal for the selected role',
+            badge: 'action',
+            search: 'launch agent terminal new session'.toLowerCase(),
+            run: () => void newTerminal('agent', role),
+          },
+          {
+            id: 'act:surface',
+            kind: 'action',
+            icon: surface.value === 'editor' ? 'organization' : 'code',
+            title: surface.value === 'editor' ? 'Switch to Agent Manager' : 'Switch to Editor',
+            desc: 'Toggle between Editor and Agent Manager (Ctrl+Shift+M)',
+            badge: 'view',
+            search: 'switch toggle editor agent manager view'.toLowerCase(),
+            run: () => {
+              surface.value = surface.value === 'editor' ? 'manager' : 'editor';
+            },
+          },
+          {
+            id: 'act:settings',
+            kind: 'action',
+            icon: 'settings-gear',
+            title: 'Open Settings',
+            desc: 'Workspace folder, project ID, and agent backend settings',
+            badge: 'settings',
+            search: 'settings preferences workspace backend'.toLowerCase(),
+            run: () => {
+              settingsOpen.value = true;
+            },
+          },
+        );
+        for (const r of ROLES) {
+          const info = ROLE_INFO[r]!;
+          out.push({
+            id: `role:${r}`,
+            kind: 'role',
+            icon: 'account',
+            title: `Role: @${r}`,
+            desc: info.summary,
+            badge: r === role ? 'active' : 'role',
+            search: `role ${r} ${info.label} ${info.summary}`.toLowerCase(),
+            run: () => {
+              selectedRole.value = r;
+              notify('info', `Active role set to ${info.label}`);
+            },
+          });
+        }
+      }
+
+      if (wantFiles) {
+        const limit = effectiveTab === 'files' ? 80 : 30;
+        const matched = filterText
+          ? files.filter((f) => f.toLowerCase().includes(filterText)).slice(0, limit)
+          : files.slice(0, effectiveTab === 'files' ? 50 : 12);
+        for (const f of matched) {
+          out.push({
+            id: `file:${f}`,
+            kind: 'file',
+            icon: 'file',
+            title: f.split('/').pop() ?? f,
+            desc: f,
+            badge: 'file',
+            search: f.toLowerCase(),
+            run: () => openFile(f),
+          });
+        }
+      }
+    }
+
+    const filtered = filterText
+      ? out.filter((e) => e.search.includes(filterText) || e.title.toLowerCase().includes(filterText))
+      : out;
+    return filtered.slice(0, 80);
+  }, [open, tab, query, role, skills, workflows, files, ws]);
+
+  useEffect(() => {
+    setActive(0);
+  }, [tab, query]);
+
+  useEffect(() => {
+    const el = listRef.current?.querySelector('.palette-row.on');
+    if (el && 'scrollIntoView' in el) el.scrollIntoView({ block: 'nearest' });
+  }, [active]);
+
+  if (!open) return null;
+
+  const onKeyDown = (e: KeyboardEvent): void => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setActive((i) => (entries.length ? (i + 1) % entries.length : 0));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActive((i) => (entries.length ? (i - 1 + entries.length) % entries.length : 0));
+    } else if (e.key === 'Tab') {
+      e.preventDefault();
+      const idx = PALETTE_TABS.findIndex(([id]) => id === tab);
+      const next = PALETTE_TABS[(idx + (e.shiftKey ? -1 : 1) + PALETTE_TABS.length) % PALETTE_TABS.length]![0];
+      setTab(next);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const target = entries[active];
+      if (target) {
+        close();
+        target.run();
+      }
+    }
+  };
+
+  return (
+    <div class="palette-backdrop" onClick={close}>
+      <div class="palette" role="dialog" aria-modal="true" aria-label="Command and skill palette" onClick={(e) => e.stopPropagation()}>
+        <div class="palette-head">
+          <Icon name="search" />
+          <input
+            ref={inputRef}
+            class="palette-input"
+            value={query}
+            placeholder="Search files, /commands, #skills, @roles…"
+            onInput={(e) => setQuery(e.currentTarget.value)}
+            onKeyDown={onKeyDown}
+            aria-label="Search palette"
+          />
+          <kbd>Esc</kbd>
+        </div>
+        <div class="palette-tabs">
+          {PALETTE_TABS.map(([id, label]) => (
+            <button key={id} class={`palette-tab ${tab === id ? 'on' : ''}`} onClick={() => setTab(id)}>
+              {label}
+            </button>
+          ))}
+          <span class="grow" />
+          {tab === 'skills' || tab === 'all' ? (
+            <button
+              class={`palette-tab ${allRoles ? 'on' : ''}`}
+              title="Show skills for all roles instead of filtering by the active role"
+              onClick={() => setAllRoles((v) => !v)}
+            >
+              {allRoles ? 'All roles' : ROLE_INFO[role]?.short ?? role}
+            </button>
+          ) : null}
+        </div>
+        <div class="palette-list" ref={listRef}>
+          {entries.length === 0 ? (
+            <div class="muted small pad">No matches found. Try `/login`, `#debug`, or `@back-end`.</div>
+          ) : null}
+          {entries.map((entry, idx) => (
+            <div
+              key={entry.id}
+              class={`palette-row kind-${entry.kind} ${idx === active ? 'on' : ''}`}
+              onMouseEnter={() => setActive(idx)}
+              onClick={() => {
+                close();
+                entry.run();
+              }}
+            >
+              <Icon name={entry.icon} />
+              <div class="palette-row-body">
+                <div class="palette-row-title">
+                  {entry.kind === 'command' || entry.kind === 'skill' || entry.kind === 'workflow' ? (
+                    <code>{entry.title}</code>
+                  ) : (
+                    <strong>{entry.title}</strong>
+                  )}
+                </div>
+                <div class="palette-row-desc">{entry.desc}</div>
+              </div>
+              {entry.skillPath ? (
+                <button
+                  class="btn small"
+                  title={`Open ${entry.skillPath}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    close();
+                    openFile(entry.skillPath!);
+                  }}
+                >
+                  SKILL.md
+                </button>
+              ) : null}
+              {entry.badge ? <span class="palette-cat">{entry.badge}</span> : null}
+            </div>
+          ))}
+        </div>
+        <div class="palette-foot">
+          <span><kbd>↑↓</kbd> navigate</span>
+          <span><kbd>Enter</kbd> run</span>
+          <span><kbd>Tab</kbd> category</span>
+          <span class="grow" />
+          <span><code>/</code> cmd · <code>#</code> skill · <code>@</code> role</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function Overlays(): JSX.Element {
   return (
     <>
+      <CommandPalette />
       <ConfirmDialog />
       <PromptDialog />
       <SettingsDialog />

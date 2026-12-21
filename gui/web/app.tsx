@@ -40,7 +40,7 @@ const ACTIVITIES: Array<[SideView, string, string]> = [
   ['search', 'search', 'Search (Ctrl+Shift+F)'],
   ['scm', 'source-control', 'Source Control (Ctrl+Shift+G)'],
   ['workflows', 'symbol-event', 'Workflows'],
-  ['harness', 'shield', 'Harness: roles, tools, skills'],
+  ['harness', 'sparkle', 'Skills & Slash Commands (Ctrl+Shift+K)'],
 ];
 
 function TitleBar(): JSX.Element {
@@ -55,11 +55,14 @@ function TitleBar(): JSX.Element {
           <Icon name="folder-opened" /> {workspaceName.value}
         </button>
       </div>
-      <button class="command-center" onClick={() => (paletteOpen.value = 'commands')} title="Search commands (Ctrl+Shift+P)">
-        <Icon name="search" /> Search files, commands and workflows <kbd>Ctrl</kbd>
-        <kbd>P</kbd>
+      <button class="command-center" onClick={() => (paletteOpen.value = 'all')} title="Search files, /commands, #skills (Ctrl+K)">
+        <Icon name="search" /> Search files, /commands, skills… <kbd>Ctrl</kbd>
+        <kbd>K</kbd>
       </button>
       <div class="titlebar-right">
+        <button class="title-pill" onClick={() => (paletteOpen.value = 'skills')} title="Skills & Slash Commands (Ctrl+Shift+K)">
+          <Icon name="sparkle" /> Skills & /
+        </button>
         <div class="surface-toggle" role="tablist" aria-label="Surface" title="Toggle surface (Ctrl+Shift+M)">
           <button role="tab" aria-selected={s === 'editor'} class={s === 'editor' ? 'on' : ''} onClick={() => (surface.value = 'editor')}>
             <Icon name="code" /> Editor
@@ -157,26 +160,37 @@ function StatusBar(): JSX.Element {
   const role = ROLE_INFO[selectedRole.value];
   return (
     <footer class={`statusbar ${connected.value ? '' : 'offline'}`}>
-      <button class="status-item" onClick={() => (settingsOpen.value = true)} title={st?.workspace}>
-        <Icon name="remote" /> {connected.value ? 'Local' : 'Reconnecting…'}
-      </button>
-      <button class="status-item" onClick={() => showManager('health')} title="Harness health">
-        <Icon name={st?.binFound ? 'pass' : 'error'} />
-        {st?.binFound ? `ohmyfave ${st.version?.harness ?? ''}` : 'ohmyfave not found'}
-      </button>
-      {st && !st.initialized ? (
-        <button class="status-item warn" onClick={() => showManager('start')} title="This folder is not initialized for OhMyFAVE">
-          <Icon name="warning" /> Not initialized
+      {!connected.value ? (
+        <span class="status-item bad">
+          <Icon name="debug-disconnect" /> Reconnecting…
+        </span>
+      ) : null}
+      {st && !st.binFound ? (
+        <button class="status-item bad" onClick={() => showManager('health')} title="Install or configure the ohmyfave binary">
+          <Icon name="error" /> ohmyfave not found
         </button>
       ) : null}
-      <span class="status-item">Pi {st?.version?.pinned_pi_version ?? '0.85.1'}</span>
-      <span class="status-item">mode {st?.settings.runtimeMode ?? st?.version?.runtime_mode ?? 'specialized'}</span>
-      <span class="status-item">project {st?.settings.project ?? 'proj-local'}</span>
+      {st && !st.initialized ? (
+        <button class="status-item warn" onClick={() => showManager('start')} title="Initialize this folder for OhMyFAVE">
+          <Icon name="warning" /> Initialize workspace
+        </button>
+      ) : null}
+      <button class="status-item status-slash" onClick={() => (paletteOpen.value = 'commands')} title="Open / Commands & Skills palette (Ctrl+K)">
+        <code>/</code> Commands &amp; Skills
+      </button>
       <div class="grow" />
-      <button class="status-item" onClick={() => showManager('agents')} title="Selected agent role">
+      <button class="status-item" onClick={() => showManager('agents')} title="Active agent role">
         <span class="role-dot small" style={{ background: role?.color }} /> {role?.label}
       </button>
-      <button class="status-item" onClick={() => panelVisible.value && panelTab.value === 'terminal' ? (panelVisible.value = false) : ((panelTab.value = 'terminal'), (panelVisible.value = true))} title="Toggle terminal (Ctrl+`)">
+      <button
+        class="status-item"
+        onClick={() =>
+          panelVisible.value && panelTab.value === 'terminal'
+            ? (panelVisible.value = false)
+            : ((panelTab.value = 'terminal'), (panelVisible.value = true))
+        }
+        title="Toggle terminal (Ctrl+`)"
+      >
         <Icon name="terminal" />
       </button>
     </footer>
@@ -188,7 +202,13 @@ function useShortcuts(): void {
     const h = (e: KeyboardEvent): void => {
       const mod = e.ctrlKey || e.metaKey;
       const k = e.key.toLowerCase();
-      if (mod && e.shiftKey && k === 'm') {
+      if (mod && e.shiftKey && k === 'k') {
+        e.preventDefault();
+        paletteOpen.value = 'skills';
+      } else if (mod && !e.shiftKey && k === 'k') {
+        e.preventDefault();
+        paletteOpen.value = 'all';
+      } else if (mod && e.shiftKey && k === 'm') {
         e.preventDefault();
         toggleSurface();
       } else if (mod && e.shiftKey && k === 'p') {

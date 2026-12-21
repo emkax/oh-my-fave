@@ -194,7 +194,7 @@ export function prompt(req: Omit<PromptRequest, 'resolve'>): Promise<Record<stri
   });
 }
 
-export const paletteOpen = signal<null | 'commands' | 'files'>(null);
+export const paletteOpen = signal<null | 'all' | 'commands' | 'skills' | 'workflows' | 'files'>(null);
 export const settingsOpen = signal(false);
 
 // --- Editor tabs ---------------------------------------------------------------------------

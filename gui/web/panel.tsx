@@ -8,6 +8,7 @@ import {
   activeTerminal,
   cliLog,
   notify,
+  paletteOpen,
   panelTab,
   panelVisible,
   ROLE_INFO,
@@ -109,17 +110,11 @@ export function TermTab({ t, active, onSelect, pill }: { t: TerminalInfo; active
   );
 }
 
-/** Size, status and the font / clear / copy actions for one terminal. */
+/** Font / clear / copy actions for one terminal. */
 export function TerminalTools({ t }: { t: TerminalInfo }): JSX.Element {
-  const meta = terminalMeta.value[t.id];
   const size = terminalFontSize.value;
   return (
     <>
-      {meta?.cols ? (
-        <span class="term-size" title="Columns × rows">
-          {meta.cols}×{meta.rows}
-        </span>
-      ) : null}
       <span class="term-font" role="group" aria-label="Terminal font size">
         <button class="icon-btn" title="Smaller text" aria-label="Smaller text" disabled={size <= FONT_MIN} onClick={() => zoomTerminals(-1)}>
           <Icon name="zoom-out" />
@@ -150,22 +145,37 @@ export function TerminalTools({ t }: { t: TerminalInfo }): JSX.Element {
 }
 
 function TerminalBar({ t }: { t: TerminalInfo }): JSX.Element {
-  const meta = terminalMeta.value[t.id];
   const st = termStatus(t, false);
+  const runSlash = (cmd: string): void => {
+    socket.input(t.id, `${cmd}\r`);
+    focusTerminal(t.id);
+  };
   return (
-    <div class="term-bar" style={{ '--role': roleColor(t) } as CSSProperties}>
+    <div class="term-bar" style={{ '--role': roleColor(t) } as CSSProperties} title={t.command}>
       {t.role ? <RoleChip role={t.role} /> : <Icon name={terminalIcon(t)} class="term-bar-icon" />}
-      <code class="term-cmd ellipsis" title={t.command}>
-        {meta?.title ?? t.command}
-      </code>
       <span class="term-cwd ellipsis" title={t.cwd}>
         <Icon name="folder" /> {shortCwd(t.cwd)}
       </span>
+      {t.kind === 'agent' && !t.exited ? (
+        <div class="row gap-sm">
+          <button class="cmd-chip accent" onClick={() => runSlash('/login')} title="Connect a provider">
+            /login
+          </button>
+          <button class="cmd-chip" onClick={() => runSlash('/map')} title="Workspace folder map">
+            /map
+          </button>
+          <button class="cmd-chip accent2" onClick={() => (paletteOpen.value = 'skills')} title="Browse & run skills">
+            Skills
+          </button>
+        </div>
+      ) : null}
       <span class="grow" />
-      <span class={`term-state ${st}`}>
-        <span class={`term-dot ${st}`} aria-hidden="true" />
-        {t.exited ? `Exited ${t.exitCode}` : 'Running'}
-      </span>
+      {t.exited ? (
+        <span class={`term-state ${st}`}>
+          <span class={`term-dot ${st}`} aria-hidden="true" />
+          Exited {t.exitCode}
+        </span>
+      ) : null}
       <TerminalTools t={t} />
     </div>
   );

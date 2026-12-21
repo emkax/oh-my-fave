@@ -5,6 +5,7 @@ import { useState } from 'preact/hooks';
 import { cancelRoleRun, initWorkspace, resumeRoleRun, SLUG, SLUG_HINT, startRoleRun, type PlanSummary } from '../actions.ts';
 import { RolePicker } from '../agent.tsx';
 import { api, q } from '../api.ts';
+import { sendAgentCommand } from '../commands.ts';
 import { newTerminal } from '../panel.tsx';
 import {
   notify,
@@ -510,6 +511,13 @@ export function ContextView(): JSX.Element {
                     </span>
                   ))}
                   <span class="grow" />
+                  <button
+                    class="btn small primary"
+                    onClick={() => void sendAgentCommand(`/skill:${s.name}`, { role, execute: true })}
+                    title={`Run /skill:${s.name} in agent terminal`}
+                  >
+                    <Icon name="play" /> Run /skill:{s.name}
+                  </button>
                   {p ? (
                     <button class="btn small" onClick={() => openFile(`${p}/SKILL.md`)}>
                       Open SKILL.md

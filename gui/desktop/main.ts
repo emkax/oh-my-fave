@@ -33,6 +33,7 @@ async function createDesktopWindow(): Promise<void> {
     height: 880,
     minWidth: 960,
     minHeight: 620,
+    backgroundColor: '#15161e',
     title: 'OhMyFAVE',
     webPreferences: {
       contextIsolation: true,

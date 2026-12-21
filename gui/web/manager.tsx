@@ -3,11 +3,22 @@
 // views for workflows and harness shortcuts.
 
 import type { CSSProperties, JSX } from 'preact';
+import { useState } from 'preact/hooks';
 import { approvePlan, approveWorkflowRun, cancelWorkflowRun, generatePlan, initWorkspace, provideWorkflowInput, resumeWorkflowRun, type PlanSummary } from './actions.ts';
 import type { WorkflowRun } from './agent.tsx';
+import { q } from './api.ts';
+import {
+  relativeSkillPath,
+  sendAgentCommand,
+  SIDEBAR_SLASH_COMMANDS,
+  SLASH_COMMANDS,
+  type SkillSummary,
+} from './commands.ts';
 import { newTerminal } from './panel.tsx';
 import {
   managerView,
+  openFile,
+  paletteOpen,
   ROLE_INFO,
   ROLES,
   selectedPlan,
@@ -21,7 +32,7 @@ import {
   workspaceName,
   type ManagerView,
 } from './state.ts';
-import { Empty, ErrorBox, Icon, Loading, StateBadge, timeAgo, useApi } from './ui.tsx';
+import { Empty, ErrorBox, Icon, Loading, timeAgo, useApi } from './ui.tsx';
 import { AgentsView } from './views/agents.tsx';
 import { ViewHeader } from './views/common.tsx';
 import { ApprovalsView, ContextView, HealthView, RunsView } from './views/harness.tsx';
@@ -177,7 +188,7 @@ function InboxView(): JSX.Element {
           <button class="quick" onClick={() => void newTerminal('agent', selectedRole.value).then(() => (surface.value = 'editor'))}>
             <Icon name="hubot" />
             <strong>Launch {ROLE_INFO[selectedRole.value]?.label}</strong>
-            <span class="muted small">Guarded interactive Pi in a terminal</span>
+            <span class="muted small">Interactive native Rust agent</span>
           </button>
         </div>
         {error ? <ErrorBox error={error} onRetry={reload} /> : null}
@@ -226,7 +237,7 @@ const NAV: Array<{ section: string; items: Array<[ManagerView, string, string]> 
   {
     section: 'Harness',
     items: [
-      ['context', 'Context & Tools', 'tools'],
+      ['context', 'Skills & Permissions', 'sparkle'],
       ['health', 'Health', 'pulse'],
       ['start', 'Getting started', 'rocket'],
     ],
@@ -251,7 +262,7 @@ function ManagerNav(): JSX.Element {
           <div class="ellipsis">
             <strong>{workspaceName.value}</strong>
           </div>
-          <div class="muted small">{st?.initialized ? `project ${st.settings.project}` : 'not initialized'}</div>
+          {!st?.initialized ? <div class="muted small">not initialized</div> : null}
         </div>
       </div>
       {NAV.map((g) => (
@@ -316,53 +327,123 @@ export function WorkflowsSideView(): JSX.Element {
 }
 
 export function HarnessSideView(): JSX.Element {
-  const { data: doctor } = useApi<{ git: { ok: boolean }; pi: { matches_pinned: boolean }; store_ok: boolean; credentials_present: { llm_api_key: boolean; github_token: boolean } }>('/api/harness/doctor');
-  const st = status.value;
-  const links: Array<[ManagerView, string, string]> = [
-    ['inbox', 'Inbox', 'inbox'],
-    ['agents', 'Agents', 'hubot'],
-    ['plans', 'Plans', 'list-tree'],
-    ['runs', 'Runs', 'history'],
-    ['approvals', 'Approvals', 'shield'],
-    ['context', 'Context & Tools', 'tools'],
-    ['github', 'GitHub', 'github'],
-    ['health', 'Health', 'pulse'],
-  ];
-  const dot = (ok: boolean | undefined): JSX.Element => <Icon name={ok ? 'pass-filled' : 'circle-large-outline'} class={ok ? 'tone-ok-fg' : 'tone-wait-fg'} />;
+  const role = selectedRole.value;
+  const info = ROLE_INFO[role];
+  const [query, setQuery] = useState('');
+  const [allRoles, setAllRoles] = useState(false);
+  const { data: skills } = useApi<SkillSummary[]>(allRoles ? '/api/skills' : `/api/skills${q({ role })}`, [role, allRoles]);
+  const ws = status.value?.workspace ?? '';
+  const needle = query.trim().toLowerCase();
+
+  const slashItems = SIDEBAR_SLASH_COMMANDS.map((cmd) => SLASH_COMMANDS.find((c) => c.command === cmd)!).filter(
+    (c) => c && (!needle || c.command.toLowerCase().includes(needle) || c.summary.toLowerCase().includes(needle)),
+  );
+  const skillItems = (skills ?? []).filter(
+    (s) => !needle || s.name.toLowerCase().includes(needle) || s.description.toLowerCase().includes(needle),
+  );
+
   return (
     <div class="side-view">
       <div class="side-header">
-        <span>Harness</span>
-      </div>
-      <div class="side-scroll">
-        <div class="side-section-title">Status</div>
-        <div class="pad small side-status">
-          <div>{dot(st?.binFound)} ohmyfave {st?.version?.harness}</div>
-          <div>{dot(st?.initialized)} {st?.initialized ? 'Workspace initialized' : 'Not initialized'}</div>
-          <div>{dot(doctor?.git.ok)} Git</div>
-          <div>{dot(doctor?.pi.matches_pinned)} Pi {st?.version?.pinned_pi_version}</div>
-          <div>{dot(doctor?.credentials_present.llm_api_key)} LLM provider key</div>
-          <div>{dot(doctor?.credentials_present.github_token)} GITHUB_TOKEN</div>
+        <span>Skills &amp; / Triggers</span>
+        <div class="side-actions">
+          <button class="icon-btn" title="Open Command & Skill Palette (Ctrl+Shift+K)" aria-label="Open Skill Palette" onClick={() => (paletteOpen.value = 'skills')}>
+            <Icon name="search" />
+          </button>
         </div>
-        {st && !st.initialized ? (
-          <div class="pad">
-            <button class="btn primary" onClick={() => void initWorkspace()}>
-              <Icon name="rocket" /> Initialize workspace
+      </div>
+      <div class="pad" style={{ borderBottom: '1px solid var(--line)' }}>
+        <div class="row gap-sm wrap" style={{ marginBottom: '8px' }}>
+          {ROLES.map((r) => (
+            <button
+              key={r}
+              class={`role-dot ${role === r ? 'on' : ''}`}
+              style={{ '--role': ROLE_INFO[r]?.color, border: role === r ? `1px solid ${ROLE_INFO[r]?.color}` : '1px solid transparent', cursor: 'pointer' } as CSSProperties}
+              title={ROLE_INFO[r]?.label}
+              onClick={() => (selectedRole.value = r)}
+            >
+              {ROLE_INFO[r]?.short}
             </button>
-          </div>
-        ) : null}
-        <div class="side-section-title">Agent Manager</div>
-        {links.map(([id, label, icon]) => (
-          <div key={id} class="tree-row" style={{ paddingLeft: '12px' }} onClick={() => showManager(id)}>
-            <Icon name={icon} />
-            <span class="tree-label">{label}</span>
+          ))}
+        </div>
+        <input
+          style={{ width: '100%' }}
+          value={query}
+          placeholder="Search /commands or skills…"
+          onInput={(e) => setQuery(e.currentTarget.value)}
+          aria-label="Search commands or skills"
+        />
+      </div>
+      <div class="side-scroll pad-x">
+        <div class="side-section-title">
+          Slash Triggers
+          <button class="link" onClick={() => (paletteOpen.value = 'commands')}>
+            All
+          </button>
+        </div>
+        {slashItems.map((c) => (
+          <div
+            key={c.command}
+            class="side-slash-row"
+            title={c.summary}
+            onClick={() => void sendAgentCommand(c.command, { role, execute: c.execute })}
+          >
+            <Icon name={c.icon} />
+            <code>{c.label}</code>
+            <span class="muted small ellipsis">{c.summary}</span>
           </div>
         ))}
-        <div class="side-section-title">Selected role</div>
-        <div class="pad small">
-          <StateBadge state="ready" label={ROLE_INFO[selectedRole.value]?.label ?? selectedRole.value} />
-          <div class="muted">{ROLE_INFO[selectedRole.value]?.summary}</div>
+
+        <div class="side-section-title">
+          Skills ({skillItems.length})
+          <button class="link" onClick={() => setAllRoles((v) => !v)}>
+            {allRoles ? `${info?.short ?? role} only` : 'Show all'}
+          </button>
         </div>
+        <div class="skill-list">
+          {skillItems.map((s) => {
+            const rel = relativeSkillPath(s.skill_dir, ws);
+            return (
+              <div
+                key={s.name}
+                class="skill-row"
+                title={`Run /skill:${s.name}`}
+                onClick={() => void sendAgentCommand(`/skill:${s.name}`, { role, execute: true })}
+              >
+                <div class="skill-row-main">
+                  <span class="skill-row-name">/skill:{s.name}</span>
+                  <span class="skill-row-desc">{s.description}</span>
+                </div>
+                <span class="token-pill">~{s.estimated_tokens}t</span>
+                {rel ? (
+                  <button
+                    class="icon-btn"
+                    title={`Open ${rel}/SKILL.md`}
+                    aria-label={`Open ${s.name} SKILL.md`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openFile(`${rel}/SKILL.md`);
+                    }}
+                  >
+                    <Icon name="book" />
+                  </button>
+                ) : null}
+              </div>
+            );
+          })}
+          {skills && skillItems.length === 0 ? <div class="muted small pad">No skills match.</div> : null}
+        </div>
+      </div>
+      <div class="side-footer-links">
+        <button class="link" onClick={() => showManager('context')}>
+          <Icon name="shield" /> Roles &amp; MCP
+        </button>
+        <button class="link" onClick={() => showManager('health')}>
+          <Icon name="pulse" /> Health
+        </button>
+        <button class="link" onClick={() => showManager('context')}>
+          <Icon name="new-file" /> New Skill
+        </button>
       </div>
     </div>
   );

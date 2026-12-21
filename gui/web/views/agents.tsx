@@ -5,12 +5,14 @@
 import type { CSSProperties, JSX } from 'preact';
 import { startRoleRun, type PlanSummary } from '../actions.ts';
 import type { WorkflowDef, WorkflowRun } from '../agent.tsx';
+import { QUICK_SLASH_COMMANDS } from '../commands.ts';
 import { roleColor, TerminalTools, terminalIcon, terminalLabel, TermTab, useTerminals } from '../panel.tsx';
 import { socket, type TerminalInfo } from '../socket.ts';
 import {
   activeTerminal,
   launcherCommand,
   notify,
+  paletteOpen,
   ROLE_INFO,
   ROLES,
   selectedRole,
@@ -19,7 +21,7 @@ import {
   surface,
   workflowsTab,
 } from '../state.ts';
-import { TerminalView, terminalMeta } from '../terminal.tsx';
+import { focusTerminal, TerminalView } from '../terminal.tsx';
 import { Empty, Icon, StateBadge, timeAgo, useApi } from '../ui.tsx';
 import { ViewHeader } from './common.tsx';
 
@@ -50,19 +52,20 @@ async function launch(kind: 'agent' | 'tui', role?: string): Promise<void> {
 
 function SessionView({ term, piReady }: { term: TerminalInfo; piReady: boolean | undefined }): JSX.Element {
   const role = term.role ? ROLE_INFO[term.role] : undefined;
-  const meta = terminalMeta.value[term.id];
+  const sendSlash = (cmd: string): void => {
+    socket.input(term.id, `${cmd}\r`);
+    focusTerminal(term.id);
+  };
+  const chips = [...QUICK_SLASH_COMMANDS, '/map audit'];
   return (
     <div class="session" style={{ '--role': roleColor(term) } as CSSProperties}>
-      <div class="session-head">
+      <div class="session-head" title={term.command}>
         {role ? <span class="role-dot">{role.short}</span> : <Icon name={terminalIcon(term)} />}
         <div class="session-title">
           <strong>{terminalLabel(term)}</strong>
-          <code class="muted small ellipsis" title={term.command}>
-            {meta?.title ?? term.command}
-          </code>
         </div>
         <span class="grow" />
-        {term.exited ? <StateBadge state={term.exitCode === 0 ? 'completed' : 'failed'} label={`Exited ${term.exitCode}`} /> : <StateBadge state="running" label="Live" />}
+        {term.exited ? <StateBadge state={term.exitCode === 0 ? 'completed' : 'failed'} label={`Exited ${term.exitCode}`} /> : null}
         <TerminalTools t={term} />
         <span class="session-sep" />
         <button class="btn small" onClick={() => (surface.value = 'editor')} title="Continue in the Editor terminal panel">
@@ -76,40 +79,28 @@ function SessionView({ term, piReady }: { term: TerminalInfo; piReady: boolean |
         <div class="editor-banner warn">
           <Icon name="warning" />
           <span>
-            Pi 0.85.1 is not installed, so the Pi backend cannot start an interactive agent. Run <code>{status.value?.platform === 'win32' ? '.\\scripts\\setup-pi.ps1' : './scripts/setup-pi.sh'}</code>, or switch Agent Backend to Native Rust Agent in Settings. Press <kbd>o</kbd> in the launcher to preview the guarded session offline.
+            Pi is not installed. Switch Agent Backend to Native Rust Agent in Settings, or run <code>{status.value?.platform === 'win32' ? '.\\scripts\\setup-pi.ps1' : './scripts/setup-pi.sh'}</code>.
           </span>
         </div>
       ) : null}
       <div class="session-body">
         <TerminalView id={term.id} visible />
       </div>
-      <div class="session-foot">
-        <span>
-          <kbd>Enter</kbd>{' '}
-          {status.value?.settings.agentBackend !== 'pi' && status.value?.nativeAgentFound
-            ? 'send prompt'
-            : 'open guarded Pi'}
-        </span>
-        <span>
-          <kbd>/quit</kbd> back to the launcher
-        </span>
-        <span>
-          <kbd>Ctrl+Shift+C</kbd> copy
-        </span>
-        <span class="grow" />
-        <span
-          class="muted ellipsis"
-          title={
-            status.value?.settings.agentBackend !== 'pi' && status.value?.nativeAgentFound
-              ? 'Native Rust agent (ohmyfave-agent) enforces role globs and command policies locally.'
-              : 'Pi runs with --no-builtin-tools --no-extensions --no-skills --offline behind a per-session gateway.'
-          }
-        >
-          <Icon name="shield" />{' '}
-          {status.value?.settings.agentBackend !== 'pi' && status.value?.nativeAgentFound
-            ? 'Native Rust agent (ohmyfave-agent) enforces role globs and command policies locally'
-            : 'Pi runs with --no-builtin-tools --no-extensions --no-skills --offline behind a per-session gateway'}
-        </span>
+      <div class="session-quickbar">
+        {chips.map((cmd) => (
+          <button
+            key={cmd}
+            class={`cmd-chip ${cmd === '/login' ? 'accent' : ''}`}
+            disabled={term.exited}
+            onClick={() => sendSlash(cmd)}
+            title={`Send ${cmd} to this agent session`}
+          >
+            {cmd}
+          </button>
+        ))}
+        <button class="cmd-chip accent2" onClick={() => (paletteOpen.value = 'skills')} title="Browse & run skills (Ctrl+Shift+K)">
+          <Icon name="sparkle" /> Skills ▾
+        </button>
       </div>
     </div>
   );
@@ -124,11 +115,10 @@ export function AgentsView(): JSX.Element {
   const { data: doctor } = useApi<{ pi?: { matches_pinned?: boolean } }>('/api/harness/doctor');
   const sessions = useTerminals().filter((t) => t.kind !== 'shell');
   const current = sessions.find((s) => s.id === activeTerminal.value) ?? sessions.at(-1);
-  const pi = status.value?.version?.pinned_pi_version ?? '0.85.1';
 
   return (
     <div class="view">
-      <ViewHeader icon="hubot" title="Agents" subtitle={`Eight role-scoped agents. Each runs the pinned Pi ${pi} through the Rust policy engine; God Mode coordinates specialists but cannot widen its own permissions.`}>
+      <ViewHeader icon="hubot" title="Agents" subtitle="Role-scoped native Rust agents with policy-enforced write boundaries.">
         <button class="btn" onClick={() => void launch('tui')}>
           <Icon name="dashboard" /> Open TUI launcher
         </button>
@@ -229,7 +219,7 @@ export function AgentsView(): JSX.Element {
             <SessionView key={current.id} term={current} piReady={doctor?.pi?.matches_pinned} />
           ) : (
             <Empty icon="hubot" title="No live agent sessions">
-              <span>Launch an agent to open the guarded OhMyFAVE launcher for that role. It presses Enter for you to start interactive Pi.</span>
+              <span>Launch an agent to open a native Rust coding session scoped to that role.</span>
               <button class="btn primary" onClick={() => void launch('agent', selectedRole.value)}>
                 <Icon name="hubot" /> Launch {ROLE_INFO[selectedRole.value]?.label}
               </button>

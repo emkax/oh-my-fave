@@ -5,9 +5,12 @@ pub mod bash;
 pub mod code;
 pub mod diagnostics;
 pub mod edit;
+pub mod engine;
 pub mod find;
+pub mod git;
 pub mod grep;
 pub mod jobs;
+pub mod loading;
 pub mod ls;
 pub mod patch;
 pub mod read;
@@ -135,6 +138,11 @@ pub struct ToolContext {
     pub repo: Arc<crate::repo::RepoCache>,
     /// Language servers, started on first use and shared with subagents.
     pub lsp: Arc<crate::lsp::LspPool>,
+    /// Which tools' schemas are sent to the model (dynamic loading). Each
+    /// agent has its own; the default sends every tool.
+    pub tool_set: Arc<loading::ToolSet>,
+    /// Timeouts, retries and output limits around every tool call.
+    pub engine: Arc<engine::EngineSettings>,
     /// AGENTS.md / CLAUDE.md files already in the model's context, so a
     /// nested guide is added to a tool result only the first time.
     pub guides_seen: Arc<Mutex<crate::repo::notes::GuideTracker>>,
@@ -175,6 +183,8 @@ impl ToolContext {
             jobs: jobs::JobTable::new(),
             repo: crate::repo::RepoCache::new(&cwd),
             lsp: crate::lsp::LspPool::new(&cwd, crate::lsp::LspSettings::default(), Vec::new()),
+            tool_set: loading::ToolSet::all(),
+            engine: Arc::new(engine::EngineSettings::default()),
             guides_seen: Arc::new(Mutex::new(crate::repo::notes::GuideTracker::default())),
             cwd,
         }
@@ -361,6 +371,7 @@ pub fn builtin_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(patch::ApplyPatchTool),
         Arc::new(bash::BashTool),
         Arc::new(diagnostics::DiagnosticsTool),
+        Arc::new(git::GitTool),
         Arc::new(jobs::JobsTool),
         Arc::new(grep::GrepTool),
         Arc::new(find::FindTool),

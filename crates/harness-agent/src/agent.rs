@@ -22,7 +22,7 @@ use crate::model::{ModelInfo, ThinkingLevel};
 use crate::permission::{CallFacts, Decision, Gate};
 use crate::provider::{Provider, ProviderRequest, StreamEvent, retry_delay};
 use crate::settings::{QueueMode, RetrySettings};
-use crate::tools::{CallScope, Tool, ToolContext, ToolKind, ToolOutput, spec};
+use crate::tools::{CallScope, Tool, ToolContext, ToolKind, ToolOutput, engine};
 use crate::types::{
     AssistantMessage, Content, Message, StopReason, ToolCall, ToolResultMessage, ToolSpec, Usage,
     now_ms,
@@ -367,6 +367,17 @@ fn tool_error(call: &ToolCall, text: impl Into<String>) -> ToolResultMessage {
     }
 }
 
+fn to_result(call: &ToolCall, out: ToolOutput) -> ToolResultMessage {
+    ToolResultMessage {
+        tool_call_id: call.id.clone(),
+        tool_name: call.name.clone(),
+        content: out.content,
+        is_error: out.is_error,
+        details: out.details,
+        timestamp: now_ms(),
+    }
+}
+
 /// Tool arguments as a JSON object. Providers send an object or a JSON
 /// string; anything else (including invalid JSON) is `None`. A missing
 /// argument list is an empty object.
@@ -388,8 +399,9 @@ impl Agent {
         list.push(m);
     }
 
+    /// Schemas sent to the model: the active tools (see `tools::loading`).
     pub fn tool_specs(&self) -> Vec<ToolSpec> {
-        self.tools.iter().map(|t| spec(t.as_ref())).collect()
+        crate::tools::loading::active_specs(&self.tools, &self.ctx.tool_set)
     }
 
     pub fn find_tool(&self, name: &str) -> Option<&Arc<dyn Tool>> {
@@ -768,12 +780,12 @@ impl Agent {
         };
         let Some(tool) = self.find_tool(&call.name).cloned() else {
             let names: Vec<&str> = self.tools.iter().map(|t| t.name()).collect();
-            let r = tool_error(
+            let r = to_result(
                 call,
-                format!(
-                    "Unknown tool '{}'. Available tools: {}.",
-                    call.name,
-                    names.join(", ")
+                engine::error(
+                    engine::ErrorKind::UnknownTool,
+                    format!("unknown tool '{}'", call.name),
+                    Some(&format!("available tools: {}", names.join(", "))),
                 ),
             );
             emit(AgentEvent::ToolExecutionStart {
@@ -786,12 +798,22 @@ impl Agent {
             });
             return r;
         };
-        let args = match parse_args(&call.arguments) {
-            Some(v) => v,
-            None => {
-                let r = tool_error(
+        let parsed = parse_args(&call.arguments)
+            .ok_or_else(|| vec!["arguments were not valid JSON".to_string()]);
+        let args = match parsed.and_then(|a| engine::validate(&tool.parameters(), &a)) {
+            Ok(v) => v,
+            Err(problems) => {
+                let r = to_result(
                     call,
-                    "Tool arguments were not valid JSON. Send an object matching the tool's parameters.",
+                    engine::error(
+                        engine::ErrorKind::InvalidArguments,
+                        problems.join("; "),
+                        Some(&format!(
+                            "{}({})",
+                            tool.name(),
+                            engine::signature(&tool.parameters())
+                        )),
+                    ),
                 );
                 emit(AgentEvent::ToolExecutionStart {
                     call: call.clone(),
@@ -885,9 +907,18 @@ impl Agent {
                 partial: chunk.to_string(),
             });
         };
-        let mut out: ToolOutput = tool
-            .execute_scoped(
-                args,
+        // A call to a deferred tool loads it for the rest of the session.
+        let loaded_now = self.ctx.tool_set.activate(&[tool.name()]);
+        let limit = self.ctx.engine.timeout_for(tool.kind());
+        let retries = if tool.kind() == ToolKind::Read {
+            self.ctx.engine.read_retries
+        } else {
+            0
+        };
+        let mut attempt = 0u32;
+        let mut out: ToolOutput = loop {
+            let run = tool.execute_scoped(
+                args.clone(),
                 CallScope {
                     agent: self,
                     call_id: &call.id,
@@ -896,9 +927,44 @@ impl Agent {
                     abort: h.abort,
                     progress: &progress,
                 },
-            )
-            .await;
+            );
+            let o = match limit {
+                Some(d) => match tokio::time::timeout(d, run).await {
+                    Ok(o) => o,
+                    Err(_) => engine::error(
+                        engine::ErrorKind::Timeout,
+                        format!(
+                            "{} did not finish within {} s and was stopped",
+                            tool.name(),
+                            d.as_secs()
+                        ),
+                        Some(
+                            "narrow the request (path, glob, limit) or use bash with an explicit timeout",
+                        ),
+                    ),
+                },
+                None => run.await,
+            };
+            if attempt < retries && engine::transient(&o) && !h.abort.is_aborted() {
+                attempt += 1;
+                continue;
+            }
+            break o;
+        };
         self.annotate(tool.kind(), &facts, &mut out).await;
+        engine::cap_output(&mut out, self.ctx.engine.max_output_chars);
+        engine::tag_error(&mut out);
+        if !loaded_now.is_empty() && self.ctx.tool_set.is_dynamic() {
+            out.content.push(Content::text(format!(
+                "\n[{} is now loaded for the rest of the session.]",
+                tool.name()
+            )));
+        }
+        if attempt > 0
+            && let Some(Value::Object(d)) = out.details.as_mut()
+        {
+            d.insert("retries".into(), json!(attempt));
+        }
         let result = ToolResultMessage {
             tool_call_id: call.id.clone(),
             tool_name: call.name.clone(),

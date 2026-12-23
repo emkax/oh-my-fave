@@ -21,7 +21,7 @@ use tokio::sync::{Semaphore, mpsc};
 
 use super::{
     CallScope, MAX_OUTPUT_BYTES, MAX_OUTPUT_LINES, Progress, Tool, ToolContext, ToolKind,
-    ToolOutput, arg_str, clip_line, spec, truncate_head,
+    ToolOutput, arg_str, clip_line, truncate_head,
 };
 use crate::abort::AbortSignal;
 use crate::agent::{Agent, AgentConfig, AgentEvent, ApprovalSender, Queues, RunHandles};
@@ -220,7 +220,7 @@ impl TaskTool {
             },
             _ => (parent.config.model.clone(), parent.provider.clone()),
         };
-        let tools = child_tools(&parent.tools, def, policy.mode);
+        let mut tools = child_tools(&parent.tools, def, policy.mode);
         let mut ctx = parent.ctx.clone();
         ctx.depth = parent.ctx.depth + 1;
         ctx.read_files = Arc::new(Mutex::new(HashMap::new()));
@@ -237,7 +237,24 @@ impl TaskTool {
             .filter(|s| s.is_compatible_with(role_name.as_deref()))
             .cloned()
             .collect();
-        let specs: Vec<_> = tools.iter().map(|t| spec(t.as_ref())).collect();
+        // The subagent loads tools on its own: same core set as its parent,
+        // fresh activations.
+        if parent.ctx.tool_set.is_dynamic() {
+            let set = crate::tools::loading::ToolSet::new(
+                &crate::tools::loading::LoadingSettings::default(),
+                &tools,
+            );
+            tools.retain(|t| t.name() != "tool_search");
+            tools.push(Arc::new(crate::tools::loading::ToolSearchTool::new(
+                set.clone(),
+                &tools,
+            )));
+            ctx.tool_set = set;
+        } else {
+            ctx.tool_set = crate::tools::loading::ToolSet::all();
+        }
+        let specs = crate::tools::loading::active_specs(&tools, &ctx.tool_set);
+        let deferred = crate::tools::loading::deferred_index(&tools, &ctx.tool_set);
         let append = if def.instructions.trim().is_empty() {
             SUBAGENT_FRAME.to_string()
         } else {
@@ -254,6 +271,7 @@ impl TaskTool {
             append: Some(&append),
             folder_map: self.env.folder_map.as_deref(),
             model_name: &model.name,
+            deferred: &deferred,
         });
         let thinking = if model.reasoning {
             parent.config.thinking

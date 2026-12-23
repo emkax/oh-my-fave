@@ -334,7 +334,11 @@ async fn hard_denies_and_role_scopes_reach_the_model_as_errors() {
     assert_eq!(errors.len(), 3);
     assert!(errors[0].contains("Permission denied: blocked"));
     assert!(errors[1].contains("role back-end may only write"));
-    assert!(errors[2].contains("Unknown tool 'nope'"));
+    assert!(
+        errors[2].starts_with("Error [unknown_tool]: unknown tool 'nope'"),
+        "{}",
+        errors[2]
+    );
     assert!(!ws.0.join("web").exists());
 }
 

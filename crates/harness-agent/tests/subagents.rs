@@ -382,7 +382,12 @@ async fn delegation_rules_are_enforced() {
     let (tx, _t) = auto_approver(Approval::Once);
     let (out, _) = run(&a, tx, &AbortSignal::new()).await;
     let (text, is_error, _) = &task_results(&out)[0];
-    assert!(*is_error && text.contains("Unknown subagent 'nope'") && text.contains("explore"));
+    // The schema's enum of agent names rejects it before the tool runs.
+    assert!(*is_error, "{text}");
+    assert!(
+        text.starts_with("Error [invalid_arguments]: 'agent' must be one of explore, general"),
+        "{text}"
+    );
 }
 
 #[tokio::test]
@@ -540,7 +545,9 @@ async fn background_jobs_are_listed_and_stopped_by_new_session() {
     .unwrap();
     assert!(
         rt.system_prompt
-            .contains("- jobs: Manage background commands")
+            .contains("- jobs(action: list|output|wait|kill"),
+        "jobs is listed as a deferred tool: {}",
+        rt.system_prompt
     );
     let (etx, _erx) = mpsc::unbounded_channel();
     let (atx, _t) = auto_approver(Approval::Once);

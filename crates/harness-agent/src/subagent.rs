@@ -82,10 +82,12 @@ pub struct AgentDef {
 
 /// Tools the `explore` agent gets. `bash` is limited to read-only commands
 /// by plan mode.
-pub const EXPLORE_TOOLS: &[&str] = &["read", "grep", "find", "ls", "bash"];
+pub const EXPLORE_TOOLS: &[&str] = &[
+    "read", "search", "code", "git", "grep", "find", "ls", "bash",
+];
 
 const EXPLORE_PROMPT: &str = "You are an exploration subagent. Search and read the codebase to answer the question you were given. \
-You cannot change files, and bash only runs read-only commands. Locate code with grep and find, then read the parts that matter; \
+You cannot change files, and bash only runs read-only commands. Start with search mode task, use code for definitions and callers, then read only the ranges that matter; \
 run independent searches in the same step. Finish with a concise report: the answer first, then the evidence as path:line \
 references. Do not paste whole files.";
 
@@ -339,6 +341,8 @@ pub fn child_tools(parent: &[Arc<dyn Tool>], def: &AgentDef, mode: Mode) -> Vec<
     parent
         .iter()
         .filter(|t| t.kind() != ToolKind::Delegate)
+        // The parent's tool_search is bound to the parent's tool set.
+        .filter(|t| t.name() != "tool_search")
         .filter(|t| {
             def.tools
                 .as_ref()

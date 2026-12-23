@@ -132,6 +132,10 @@ pub struct Settings {
     /// Language servers for `diagnostics` and `code`. Read from the global
     /// settings file only: a repository must not choose programs to run.
     pub lsp: crate::lsp::LspSettings,
+    /// Dynamic tool loading.
+    pub tools: crate::tools::loading::LoadingSettings,
+    /// Timeouts, retries and output limits around tool calls.
+    pub engine: crate::tools::engine::EngineSettings,
 }
 
 impl Default for Settings {
@@ -151,6 +155,8 @@ impl Default for Settings {
             show_thinking: true,
             subagents: SubagentSettings::default(),
             lsp: crate::lsp::LspSettings::default(),
+            tools: crate::tools::loading::LoadingSettings::default(),
+            engine: crate::tools::engine::EngineSettings::default(),
         }
     }
 }

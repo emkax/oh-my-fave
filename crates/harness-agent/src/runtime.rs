@@ -370,6 +370,22 @@ impl Runtime {
         if let Some(only) = &opts.tools {
             tools.retain(|t| only.iter().any(|n| n == t.name()));
         }
+        // Dynamic loading: an explicit --tools list is sent as given.
+        let loading = if opts.tools.is_some() {
+            crate::tools::loading::LoadingSettings {
+                dynamic: false,
+                core: None,
+            }
+        } else {
+            settings.tools.clone()
+        };
+        let tool_set = crate::tools::loading::ToolSet::new(&loading, &tools);
+        if tool_set.is_dynamic() {
+            let ts = crate::tools::loading::ToolSearchTool::new(tool_set.clone(), &tools);
+            tools.push(Arc::new(ts));
+        }
+        ctx.tool_set = tool_set;
+        ctx.engine = Arc::new(settings.engine.clone());
         let mut rt = Self {
             settings,
             registry,
@@ -413,11 +429,8 @@ impl Runtime {
     }
 
     pub fn rebuild_prompt(&mut self) {
-        let specs: Vec<_> = self
-            .tools
-            .iter()
-            .map(|t| crate::tools::spec(t.as_ref()))
-            .collect();
+        let specs = crate::tools::loading::active_specs(&self.tools, &self.ctx.tool_set);
+        let deferred = crate::tools::loading::deferred_index(&self.tools, &self.ctx.tool_set);
         let scoped_skills: Vec<_> = self.active_skills().into_iter().cloned().collect();
         self.system_prompt = build_system_prompt(&PromptInputs {
             cwd: &self.cwd,
@@ -430,6 +443,7 @@ impl Runtime {
             append: self.append_prompt.as_deref(),
             folder_map: self.folder_map.as_deref(),
             model_name: &self.model.name,
+            deferred: &deferred,
         });
     }
 

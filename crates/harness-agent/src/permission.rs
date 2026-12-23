@@ -530,12 +530,22 @@ pub fn real_location(p: &Path) -> PathBuf {
     }
 }
 
+/// Files a parallel worker owns: it may write only these (globs relative
+/// to the gate's cwd).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WriteScope {
+    pub owner: String,
+    pub globs: Vec<String>,
+}
+
 pub struct Gate {
     pub mode: Mode,
     pub role: Option<RoleProfile>,
     pub cwd: PathBuf,
     /// Extra folders the agent may write to.
     pub allowed_dirs: Vec<PathBuf>,
+    /// File ownership of a parallel worker (in addition to the role).
+    pub write_scope: Option<WriteScope>,
     rules: Mutex<Vec<Rule>>,
 }
 
@@ -550,6 +560,7 @@ impl Gate {
             role: None,
             cwd,
             allowed_dirs: Vec::new(),
+            write_scope: None,
             rules: Mutex::new(Vec::new()),
         }
     }
@@ -592,12 +603,26 @@ impl Gate {
             role,
             cwd: self.cwd.clone(),
             allowed_dirs: self.allowed_dirs.clone(),
+            write_scope: self.write_scope.clone(),
             rules: Mutex::new(Vec::new()),
         };
         for r in self.rules() {
             g.add_rule(r);
         }
         g
+    }
+
+    /// The same gate for a copy of the workspace at `cwd` (a worktree),
+    /// restricted to `scope`. Saved path rules are relative, so they apply
+    /// to the copy unchanged.
+    pub fn rebased(mut self, cwd: PathBuf, scope: Option<WriteScope>) -> Gate {
+        self.cwd = std::fs::canonicalize(&cwd)
+            .map(strip_verbatim_prefix)
+            .unwrap_or(cwd);
+        if scope.is_some() {
+            self.write_scope = scope;
+        }
+        self
     }
 
     fn inside(&self, real: &Path) -> bool {
@@ -702,6 +727,36 @@ impl Gate {
                 return Decision::Deny {
                     reason: format!("role {} may only run read-only commands", role.name),
                 };
+            }
+        }
+
+        // 2b. File ownership of a parallel worker.
+        if writes && let Some(scope) = &self.write_scope {
+            for p in &facts.paths {
+                let rel = real_location(p)
+                    .strip_prefix(&self.cwd)
+                    .map(|r| r.to_string_lossy().replace('\\', "/"))
+                    .ok();
+                let owned = rel.as_deref().is_some_and(|rel| {
+                    scope
+                        .globs
+                        .iter()
+                        .any(|g| Glob::new(g).is_ok_and(|g| g.is_match(rel)))
+                });
+                if !owned {
+                    return Decision::Deny {
+                        reason: format!(
+                            "task {} owns only {}; {} belongs to no task or another one",
+                            scope.owner,
+                            if scope.globs.is_empty() {
+                                "nothing (read-only)".to_string()
+                            } else {
+                                scope.globs.join(", ")
+                            },
+                            rel.unwrap_or_else(|| p.display().to_string())
+                        ),
+                    };
+                }
             }
         }
 

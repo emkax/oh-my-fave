@@ -355,7 +355,12 @@ pub fn child_tools(parent: &[Arc<dyn Tool>], def: &AgentDef, mode: Mode) -> Vec<
 
 /// Model usage a subagent reported in its tool result details.
 pub fn subagent_usage(details: Option<&Value>) -> Option<Usage> {
-    serde_json::from_value(details?.get("subagent")?.get("usage")?.clone()).ok()
+    let d = details?;
+    let u = d
+        .get("subagent")
+        .or_else(|| d.get("parallel"))?
+        .get("usage")?;
+    serde_json::from_value(u.clone()).ok()
 }
 
 #[cfg(test)]

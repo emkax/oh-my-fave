@@ -19,6 +19,7 @@ pub mod glob;
 pub mod lsp;
 pub mod model;
 pub mod nav;
+pub mod parallel;
 pub mod patch_intel;
 pub mod permission;
 pub mod provider;

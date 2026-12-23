@@ -373,7 +373,7 @@ impl Runtime {
                     Ok((m, p))
                 }))
             };
-            tools.push(Arc::new(TaskTool::new(SubagentEnv {
+            let env = SubagentEnv {
                 agents: agents.clone(),
                 context_files: context_files.clone(),
                 skills: skills.clone(),
@@ -381,7 +381,14 @@ impl Runtime {
                 max_turns: settings.subagents.max_turns,
                 max_parallel: settings.subagents.max_parallel,
                 resolve_model,
-            })));
+            };
+            if settings.parallel.enabled {
+                tools.push(crate::tools::parallel::tool(
+                    env.clone(),
+                    settings.parallel.clone(),
+                ));
+            }
+            tools.push(Arc::new(TaskTool::new(env)));
         }
         if let Some(only) = &opts.tools {
             tools.retain(|t| only.iter().any(|n| n == t.name()));

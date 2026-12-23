@@ -764,6 +764,11 @@ impl LspPool {
         self.settings.enabled
     }
 
+    /// A new pool with the same servers for another root (a worktree).
+    pub fn rebased(&self, root: impl Into<PathBuf>) -> Arc<Self> {
+        Self::new(root, self.settings.clone(), self.secret_env.clone())
+    }
+
     fn specs_for(&self, lang: &str) -> Vec<ServerSpec> {
         self.settings
             .servers

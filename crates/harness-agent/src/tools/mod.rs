@@ -12,6 +12,7 @@ pub mod grep;
 pub mod jobs;
 pub mod loading;
 pub mod ls;
+pub mod parallel;
 pub mod patch;
 pub mod plan;
 pub mod read;

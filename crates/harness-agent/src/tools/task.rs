@@ -14,6 +14,7 @@
 //! subagents run at once.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
@@ -176,48 +177,104 @@ impl Tool for TaskTool {
     }
 }
 
-impl TaskTool {
-    async fn run(&self, args: Value, scope: CallScope<'_>) -> ToolOutput {
-        let parent = scope.agent;
-        if parent.ctx.depth > 0 {
-            return ToolOutput::error(
-                "Subagents cannot start subagents. Do this part of the task yourself.",
-            );
-        }
-        let prompt = match arg_str(&args, "prompt").map(str::trim) {
-            Some(p) if !p.is_empty() => p.to_string(),
-            _ => return ToolOutput::error("missing required string argument 'prompt'"),
-        };
-        let name = Self::agent_name(&args).to_string();
-        let Some(def) = self.find(&name) else {
-            let names: Vec<&str> = self.env.agents.iter().map(|d| d.name.as_str()).collect();
-            return ToolOutput::error(format!(
+/// Changes to a subagent for a parallel worker.
+#[derive(Debug, Clone, Default)]
+pub struct ChildOverrides {
+    /// Run in this folder (a worktree copy of the workspace).
+    pub cwd: Option<PathBuf>,
+    /// Files the worker owns.
+    pub write_scope: Option<crate::permission::WriteScope>,
+    /// Quotas: turns, tokens, cost, time.
+    pub stop: Option<crate::stop::StopSettings>,
+    pub max_turns: Option<u32>,
+    /// Extra environment for its shell commands.
+    pub extra_env: Vec<(String, String)>,
+}
+
+/// A subagent ready to run.
+pub struct Prepared {
+    pub child: Agent,
+    pub name: String,
+    pub mode: Mode,
+    pub role: Option<String>,
+    pub model_id: String,
+}
+
+/// Runs a prepared subagent on `prompt`, relaying its permission requests
+/// and progress through `scope`. Returns its outcome and a transcript of
+/// its tool calls.
+pub async fn run_child(
+    child: Agent,
+    prompt: String,
+    scope: &CallScope<'_>,
+    name: &str,
+    abort: &AbortSignal,
+) -> (crate::agent::RunOutcome, Vec<Value>) {
+    let (etx, erx) = mpsc::unbounded_channel::<AgentEvent>();
+    let (atx, arx) = mpsc::unbounded_channel::<(String, ApprovalSender)>();
+    let run = async move {
+        let out = child
+            .run(
+                &[],
+                vec![Content::text(prompt)],
+                RunHandles {
+                    events: &etx,
+                    approvals: &atx,
+                    abort,
+                },
+            )
+            .await;
+        drop(etx);
+        drop(atx);
+        out
+    };
+    let relay = relay(erx, arx, scope, name);
+    tokio::join!(run, relay)
+}
+
+/// The subagent's last non-empty reply.
+pub fn final_report(out: &crate::agent::RunOutcome) -> String {
+    out.new_messages
+        .iter()
+        .rev()
+        .find_map(|m| match m {
+            Message::Assistant(a) if !a.text().trim().is_empty() => Some(a.text()),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+impl SubagentEnv {
+    /// Builds the subagent `name` for `parent`: gate derived from the
+    /// parent's (never wider), the parent's tools minus `task`, its own
+    /// task state, todo list and read tracking. `Err` is a message for the
+    /// model.
+    pub fn prepare(
+        &self,
+        parent: &Agent,
+        name: &str,
+        ov: &ChildOverrides,
+    ) -> std::result::Result<Prepared, String> {
+        let Some(def) = self.agents.iter().find(|d| d.name == name) else {
+            let names: Vec<&str> = self.agents.iter().map(|d| d.name.as_str()).collect();
+            return Err(format!(
                 "Unknown subagent '{name}'. Available: {}.",
                 names.join(", ")
             ));
         };
-        let policy = match child_policy(
+        let policy = child_policy(
             parent.gate.mode,
             parent.gate.role.as_ref(),
             def,
             &parent.ctx.cwd,
-        ) {
-            Ok(p) => p,
-            Err(e) => {
-                return ToolOutput::error(format!(
-                    "Permission denied: {e}. Do not retry; use another agent or do it yourself."
-                ));
-            }
-        };
-        let (model, provider) = match (&def.model, &self.env.resolve_model) {
-            (Some(spec), Some(resolve)) => match resolve(spec) {
-                Ok(pair) => pair,
-                Err(e) => {
-                    return ToolOutput::error(format!(
-                        "Subagent '{name}' wants model '{spec}', which is not available: {e}"
-                    ));
-                }
-            },
+        )
+        .map_err(|e| {
+            format!("Permission denied: {e}. Do not retry; use another agent or do it yourself.")
+        })?;
+        let (model, provider) = match (&def.model, &self.resolve_model) {
+            (Some(spec), Some(resolve)) => resolve(spec).map_err(|e| {
+                format!("Subagent '{name}' wants model '{spec}', which is not available: {e}")
+            })?,
             _ => (parent.config.model.clone(), parent.provider.clone()),
         };
         let mut tools = child_tools(&parent.tools, def, policy.mode);
@@ -231,7 +288,7 @@ impl TaskTool {
         // Routing: explore is cheap retrieval, the reviewer avoids the
         // author's model, a model named in the agent file is used as is.
         ctx.route = crate::router::RouteScope {
-            class: match name.as_str() {
+            class: match name {
                 "explore" => Some(crate::router::TaskClass::Explore),
                 "reviewer" => Some(crate::router::TaskClass::Review),
                 _ => None,
@@ -240,12 +297,27 @@ impl TaskTool {
             author: Some(crate::router::spec_of(&parent.config.model)),
         };
         // A fresh context window has seen only the system prompt's guides.
+        // A worker in a worktree gets its own index, language servers and
+        // journal: paths there are not the workspace's.
+        if let Some(cwd) = &ov.cwd {
+            ctx.cwd = cwd.clone();
+            ctx.repo = crate::repo::RepoCache::new(cwd);
+            ctx.lsp = parent.ctx.lsp.rebased(cwd);
+            ctx.journal = Arc::new(Mutex::new(crate::patch_intel::Journal::default()));
+        }
+        if let Some(stop) = &ov.stop {
+            ctx.stop = Arc::new(stop.clone());
+        }
+        if !ov.extra_env.is_empty() {
+            let mut env = ctx.extra_env.to_vec();
+            env.extend(ov.extra_env.iter().cloned());
+            ctx.extra_env = Arc::new(env);
+        }
         ctx.guides_seen = Arc::new(Mutex::new(crate::repo::notes::GuideTracker::with_base(
-            self.env.context_files.iter().map(|f| f.path.clone()),
+            self.context_files.iter().map(|f| f.path.clone()),
         )));
         let role_name = policy.role.as_ref().map(|r| r.name.clone());
         let skills: Vec<Skill> = self
-            .env
             .skills
             .iter()
             .filter(|s| s.is_compatible_with(role_name.as_deref()))
@@ -277,13 +349,13 @@ impl TaskTool {
         let system_prompt = build_system_prompt(&PromptInputs {
             cwd: &ctx.cwd,
             tools: &specs,
-            context_files: &self.env.context_files,
+            context_files: &self.context_files,
             skills: &skills,
             mode: policy.mode,
             role: policy.role.as_ref(),
             custom: None,
             append: Some(&append),
-            folder_map: self.env.folder_map.as_deref(),
+            folder_map: self.folder_map.as_deref(),
             model_name: &model.name,
             deferred: &deferred,
         });
@@ -292,9 +364,10 @@ impl TaskTool {
         } else {
             ThinkingLevel::Off
         };
-        let max_turns = def
+        let max_turns = ov
             .max_turns
-            .unwrap_or(self.env.max_turns)
+            .or(def.max_turns)
+            .unwrap_or(self.max_turns)
             .min(parent.config.max_turns)
             .max(1);
         let model_id = format!("{}/{}", model.provider, model.id);
@@ -311,12 +384,55 @@ impl TaskTool {
             provider,
             tools,
             ctx,
-            gate: Arc::new(parent.gate.derive(policy.mode, policy.role.clone())),
+            gate: Arc::new({
+                let g = parent.gate.derive(policy.mode, policy.role.clone());
+                match &ov.cwd {
+                    Some(cwd) => g.rebased(cwd.clone(), ov.write_scope.clone()),
+                    None => match &ov.write_scope {
+                        Some(sc) => g.rebased(parent.gate.cwd.clone(), Some(sc.clone())),
+                        None => g,
+                    },
+                }
+            }),
             queues: Arc::new(Queues::default()),
             before_request: None,
             on_message: None,
         };
 
+        Ok(Prepared {
+            child,
+            name: name.to_string(),
+            mode: policy.mode,
+            role: role_name,
+            model_id,
+        })
+    }
+}
+
+impl TaskTool {
+    async fn run(&self, args: Value, scope: CallScope<'_>) -> ToolOutput {
+        let parent = scope.agent;
+        if parent.ctx.depth > 0 {
+            return ToolOutput::error(
+                "Subagents cannot start subagents. Do this part of the task yourself.",
+            );
+        }
+        let prompt = match arg_str(&args, "prompt").map(str::trim) {
+            Some(p) if !p.is_empty() => p.to_string(),
+            _ => return ToolOutput::error("missing required string argument 'prompt'"),
+        };
+        let name = Self::agent_name(&args).to_string();
+        let prepared = match self.env.prepare(parent, &name, &ChildOverrides::default()) {
+            Ok(p) => p,
+            Err(e) => return ToolOutput::error(e),
+        };
+        let Prepared {
+            child,
+            mode,
+            role: role_name,
+            model_id,
+            ..
+        } = prepared;
         let permit = if let Ok(p) = self.slots.clone().try_acquire_owned() {
             p
         } else {
@@ -337,41 +453,13 @@ impl TaskTool {
             .unwrap_or_default();
         (scope.progress)(&format!(
             "{name} subagent started ({} mode{role_label}, {model_id})\n",
-            policy.mode.as_str()
+            mode.as_str()
         ));
 
-        let (etx, erx) = mpsc::unbounded_channel::<AgentEvent>();
-        let (atx, arx) = mpsc::unbounded_channel::<(String, ApprovalSender)>();
-        let abort = scope.abort;
-        let run = async move {
-            let out = child
-                .run(
-                    &[],
-                    vec![Content::text(prompt)],
-                    RunHandles {
-                        events: &etx,
-                        approvals: &atx,
-                        abort,
-                    },
-                )
-                .await;
-            drop(etx);
-            drop(atx);
-            out
-        };
-        let relay = relay(erx, arx, &scope, &name);
-        let (out, transcript) = tokio::join!(run, relay);
+        let (out, transcript) = run_child(child, prompt, &scope, &name, scope.abort).await;
         drop(permit);
 
-        let report = out
-            .new_messages
-            .iter()
-            .rev()
-            .find_map(|m| match m {
-                Message::Assistant(a) if !a.text().trim().is_empty() => Some(a.text()),
-                _ => None,
-            })
-            .unwrap_or_default();
+        let report = final_report(&out);
         let (mut body, cut) = truncate_head(report.trim(), MAX_OUTPUT_LINES, MAX_OUTPUT_BYTES);
         if cut {
             body.push_str("\n[report truncated]");
@@ -389,7 +477,7 @@ impl TaskTool {
         text = parent.ctx.redactor.redact(text.trim_end());
         text.push_str(&format!(
             "\n\n[{name} subagent: {} mode{role_label}, {} turns, {} tool calls, {} tokens]",
-            policy.mode.as_str(),
+            mode.as_str(),
             out.turns,
             transcript.len(),
             out.usage.total_tokens
@@ -402,7 +490,7 @@ impl TaskTool {
         result = result.with_details(json!({"subagent": {
             "agent": name,
             "description": arg_str(&args, "description"),
-            "mode": policy.mode.as_str(),
+            "mode": mode.as_str(),
             "role": role_name,
             "model": model_id,
             "turns": out.turns,

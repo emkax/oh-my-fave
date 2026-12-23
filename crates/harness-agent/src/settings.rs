@@ -144,6 +144,8 @@ pub struct Settings {
     pub stop: crate::stop::StopSettings,
     /// Model routing by task class, fallback chains, provider health.
     pub router: crate::router::RouterSettings,
+    /// The `parallel` tool: workers, quotas, isolation.
+    pub parallel: crate::parallel::ParallelSettings,
 }
 
 impl Default for Settings {
@@ -169,6 +171,7 @@ impl Default for Settings {
             verify: crate::verify::VerifySettings::default(),
             stop: crate::stop::StopSettings::default(),
             router: crate::router::RouterSettings::default(),
+            parallel: crate::parallel::ParallelSettings::default(),
         }
     }
 }
@@ -192,7 +195,8 @@ impl Settings {
     /// is not trusted to loosen the permission gate: it may only make
     /// `permissionMode` stricter, and `allowedDirs` / `shellPath` are read from
     /// the global file only. For the same reason it cannot choose router
-    /// models (`router.profiles`) and may only lower `router.sessionMaxCostUsd`.
+    /// models (`router.profiles`) and may only lower `router.sessionMaxCostUsd`
+    /// and the `parallel` worker count and quotas.
     pub fn load(agent_dir: &Path, cwd: &Path) -> Result<Self> {
         let mut value = serde_json::to_value(Self::default())?;
         for (path, project) in [
@@ -218,6 +222,24 @@ impl Settings {
                     .and_then(|v| serde_json::from_value(v.clone()).ok());
                 if wanted.is_none_or(|m| m.permissiveness() > current.permissiveness()) {
                     o.remove("permissionMode");
+                }
+                if let Some(Value::Object(p)) = o.get_mut("parallel") {
+                    for key in [
+                        "maxWorkers",
+                        "maxTasks",
+                        "workerMaxTurns",
+                        "workerMaxTokens",
+                        "workerMaxCostUsd",
+                        "workerMaxWallSecs",
+                        "batchMaxTokens",
+                    ] {
+                        let cap = value["parallel"][key].as_f64();
+                        let wanted = p.get(key).and_then(Value::as_f64);
+                        // Unset (null) means unlimited: only a lower number is kept.
+                        if wanted.is_none_or(|w| w <= 0.0 || cap.is_some_and(|c| w > c)) {
+                            p.remove(key);
+                        }
+                    }
                 }
                 if let Some(Value::Object(r)) = o.get_mut("router") {
                     r.remove("profiles");
@@ -320,17 +342,26 @@ mod tests {
         );
         std::fs::write(
             project_dir(&cwd).join("settings.json"),
-            r#"{"router":{"sessionMaxCostUsd":2}}"#,
+            r#"{"router":{"sessionMaxCostUsd":2},"parallel":{"maxWorkers":16,"workerMaxWallSecs":60,"workerMaxTokens":5000,"isolation":"shared"}}"#,
         )
         .unwrap();
+        let s = Settings::load(&agent, &cwd).unwrap();
         assert_eq!(
-            Settings::load(&agent, &cwd)
-                .unwrap()
-                .router
-                .session_max_cost_usd,
+            s.router.session_max_cost_usd,
             Some(2.0),
             "lowering is allowed"
         );
+        assert_eq!(
+            s.parallel.max_workers, 4,
+            "a project cannot raise the worker count"
+        );
+        assert_eq!(s.parallel.worker_max_wall_secs, Some(60));
+        assert_eq!(
+            s.parallel.worker_max_tokens,
+            Some(5000),
+            "adding a limit is stricter, so it is kept"
+        );
+        assert_eq!(s.parallel.isolation, crate::parallel::Isolation::Shared);
         let _ = std::fs::remove_dir_all(root);
     }
 

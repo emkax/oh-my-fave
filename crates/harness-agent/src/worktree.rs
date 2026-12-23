@@ -103,6 +103,17 @@ impl Drop for Worktree {
     }
 }
 
+/// Content of `rel` (relative to the top folder of `repo`) at HEAD;
+/// `None` when HEAD has no such file.
+pub fn head_blob(repo: &Path, rel: &str) -> Option<Vec<u8>> {
+    let o = git(repo)
+        .args(["cat-file", "blob"])
+        .arg(format!("HEAD:{rel}"))
+        .output()
+        .ok()?;
+    o.status.success().then_some(o.stdout)
+}
+
 /// Paths from `git status --porcelain=v1 -z` (renames give the new path).
 pub fn parse_porcelain_z(out: &str) -> Vec<String> {
     let mut v = Vec::new();
@@ -195,6 +206,11 @@ mod tests {
         );
         std::fs::write(wt.path.join("b.txt"), "x").unwrap();
         assert_eq!(wt.changed_files(), ["b.txt"]);
+        assert_eq!(
+            head_blob(&repo, "a.txt").as_deref(),
+            Some(&b"committed\n"[..])
+        );
+        assert_eq!(head_blob(&repo, "b.txt"), None);
         let p = wt.path.clone();
         drop(wt);
         assert!(!p.exists());

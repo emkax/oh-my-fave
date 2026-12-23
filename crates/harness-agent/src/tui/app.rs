@@ -801,6 +801,7 @@ impl App {
                     self.notice(NoticeLevel::Warn, "Stopped.");
                 } else if let Some(e) = error
                     && !e.contains("max_turns")
+                    && !e.contains("stop controller")
                 {
                     self.notice(NoticeLevel::Error, e);
                 }
@@ -817,7 +818,8 @@ impl App {
                     S::Failed => NoticeLevel::Error,
                     _ => NoticeLevel::Warn,
                 };
-                if status != S::NoChanges {
+                // Stops already arrive as a notice.
+                if !matches!(status, S::NoChanges | S::Stopped) {
                     let r = if round > 0 {
                         format!(" (round {round})")
                     } else {

@@ -140,6 +140,8 @@ pub struct Settings {
     pub context: crate::budget::ContextSettings,
     /// Verify changes before a run may finish.
     pub verify: crate::verify::VerifySettings,
+    /// Loop detection, progress checks and run budgets.
+    pub stop: crate::stop::StopSettings,
 }
 
 impl Default for Settings {
@@ -163,6 +165,7 @@ impl Default for Settings {
             engine: crate::tools::engine::EngineSettings::default(),
             context: crate::budget::ContextSettings::default(),
             verify: crate::verify::VerifySettings::default(),
+            stop: crate::stop::StopSettings::default(),
         }
     }
 }

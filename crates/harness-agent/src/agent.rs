@@ -356,6 +356,19 @@ pub struct RunHandles<'a> {
     pub abort: &'a AbortSignal,
 }
 
+/// Run-local state shared by the loop and its tool calls.
+struct RunCtx<'a> {
+    h: RunHandles<'a>,
+    stop: std::sync::Mutex<crate::stop::StopController>,
+}
+
+impl<'a> std::ops::Deref for RunCtx<'a> {
+    type Target = RunHandles<'a>;
+    fn deref(&self) -> &RunHandles<'a> {
+        &self.h
+    }
+}
+
 /// What the completion gate concluded about a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -375,6 +388,8 @@ pub enum CompletionStatus {
     NotChecked,
     /// A verification round failed; the model was asked to repair.
     Repairing,
+    /// The stop controller ended the run (loop, no progress, budget).
+    Stopped,
 }
 
 impl CompletionStatus {
@@ -387,6 +402,7 @@ impl CompletionStatus {
             Self::NoChanges => "no_changes",
             Self::NotChecked => "not_checked",
             Self::Repairing => "repairing",
+            Self::Stopped => "stopped",
         }
     }
 }
@@ -397,6 +413,10 @@ pub struct Completion {
     /// Verification rounds run by the gate.
     pub rounds: u32,
     pub summary: String,
+    /// Claims in the final reply that the evidence does not support.
+    pub contradictions: Vec<String>,
+    /// Why the stop controller ended the run.
+    pub halt: Option<crate::stop::Halt>,
 }
 
 enum GateStep {
@@ -480,6 +500,12 @@ impl Agent {
         prompt: Vec<Content>,
         h: RunHandles<'_>,
     ) -> RunOutcome {
+        let h = RunCtx {
+            h,
+            stop: std::sync::Mutex::new(crate::stop::StopController::new(
+                self.ctx.stop.as_ref().clone(),
+            )),
+        };
         let emit = |e: AgentEvent| {
             let _ = h.events.send(e);
         };
@@ -512,6 +538,8 @@ impl Agent {
         };
         let mut rounds = 0u32;
         let mut completion: Option<Completion> = None;
+        let mut pending_warning: Option<String> = None;
+        let mut claims_corrected = false;
         let first = Message::User(crate::types::UserMessage {
             content: prompt,
             timestamp: now_ms(),
@@ -561,8 +589,21 @@ impl Agent {
                 if let Ok(mut st) = self.ctx.task.lock() {
                     st.turn += 1;
                 }
+                if let Some(w) = pending_warning.take() {
+                    self.inject(
+                        format!("<harness-loop-check>\n{w}\n</harness-loop-check>"),
+                        &mut messages,
+                        &mut new_messages,
+                        &h,
+                    );
+                }
                 let request = self.request_view(&messages, &h);
-                let assistant = match self.stream_with_retry(&request, &h).await {
+                let mut retries = 0u32;
+                let streamed = self.stream_with_retry(&request, &h.h, &mut retries).await;
+                if let Ok(mut st) = h.stop.lock() {
+                    st.record_retries(retries);
+                }
+                let assistant = match streamed {
                     Ok(a) => a,
                     Err(e) => {
                         error = Some(e.to_string());
@@ -632,6 +673,42 @@ impl Agent {
                 if h.abort.is_aborted() {
                     break 'outer;
                 }
+                let fp = self
+                    .ctx
+                    .task
+                    .lock()
+                    .map(|t| crate::stop::fingerprint(&t))
+                    .unwrap_or(0);
+                let check = h
+                    .stop
+                    .lock()
+                    .map(|mut st| st.after_turn(&assistant.text(), !calls.is_empty(), &usage, fp))
+                    .unwrap_or(crate::stop::TurnCheck::Continue);
+                match check {
+                    crate::stop::TurnCheck::Continue => {}
+                    crate::stop::TurnCheck::Warn(w) => pending_warning = Some(w),
+                    crate::stop::TurnCheck::Halt(halt) => {
+                        let msg = format!("stopped by the stop controller: {}", halt.detail);
+                        emit(AgentEvent::Notice {
+                            level: "warning",
+                            message: format!("Stopped: {}.", halt.detail),
+                        });
+                        emit(AgentEvent::Verification {
+                            status: CompletionStatus::Stopped,
+                            round: rounds,
+                            summary: halt.detail.clone(),
+                        });
+                        completion = Some(Completion {
+                            status: CompletionStatus::Stopped,
+                            rounds,
+                            summary: halt.detail.clone(),
+                            contradictions: Vec::new(),
+                            halt: Some(halt),
+                        });
+                        error = Some(msg);
+                        break 'outer;
+                    }
+                }
 
                 let steering = Queues::take(&self.queues.steering, self.config.steering_mode);
                 if !steering.is_empty() {
@@ -672,6 +749,61 @@ impl Agent {
                         {
                             GateStep::Continue => continue,
                             GateStep::Done(c) => completion = Some(c),
+                        }
+                    }
+                    // Claims in the final reply must match the evidence.
+                    if self.ctx.stop.enabled && self.ctx.depth == 0 && !h.abort.is_aborted() {
+                        let found = self
+                            .ctx
+                            .task
+                            .lock()
+                            .map(|t| crate::stop::contradictions(&assistant.text(), &t))
+                            .unwrap_or_default();
+                        let final_status = completion.as_ref().map(|c| c.status);
+                        let severe: Vec<String> = found
+                            .iter()
+                            .filter(|c| c.severe)
+                            .map(|c| c.detail.clone())
+                            .collect();
+                        if !severe.is_empty()
+                            && !claims_corrected
+                            && !matches!(
+                                final_status,
+                                Some(CompletionStatus::Failed | CompletionStatus::Stopped)
+                            )
+                        {
+                            claims_corrected = true;
+                            self.inject(
+                                format!(
+                                    "<harness-claim-check>\nYour reply {}. Either run the check that shows it (diagnostics, the tests, or verify) or correct the reply so it says what was and was not verified.\n</harness-claim-check>",
+                                    severe.join("; it ")
+                                ),
+                                &mut messages,
+                                &mut new_messages,
+                                &h,
+                            );
+                            completion = None;
+                            continue;
+                        }
+                        if !found.is_empty() {
+                            let details: Vec<String> =
+                                found.iter().map(|c| c.detail.clone()).collect();
+                            emit(AgentEvent::Notice {
+                                level: "warning",
+                                message: format!("The final reply {}.", details.join("; it ")),
+                            });
+                            match completion.as_mut() {
+                                Some(c) => c.contradictions = details,
+                                None => completion = Some(Completion {
+                                    status: CompletionStatus::Unverified,
+                                    rounds,
+                                    summary:
+                                        "the final reply makes claims the evidence does not support"
+                                            .into(),
+                                    contradictions: details,
+                                    halt: None,
+                                }),
+                            }
                         }
                     }
                     break;
@@ -716,6 +848,7 @@ impl Agent {
         &self,
         messages: &[Message],
         h: &RunHandles<'_>,
+        retries: &mut u32,
     ) -> Result<AssistantMessage> {
         let specs = self.tool_specs();
         let req = ProviderRequest {
@@ -764,6 +897,7 @@ impl Agent {
                         && !h.abort.is_aborted() =>
                 {
                     attempt += 1;
+                    *retries += 1;
                     let Some(delay) = retry_delay(
                         attempt,
                         self.config.retry.base_delay_ms,
@@ -797,7 +931,7 @@ impl Agent {
     }
 
     /// Runs one assistant message's tool calls. Results come back in call order.
-    async fn run_tools(&self, calls: &[ToolCall], h: &RunHandles<'_>) -> Vec<ToolResultMessage> {
+    async fn run_tools(&self, calls: &[ToolCall], h: &RunCtx<'_>) -> Vec<ToolResultMessage> {
         let mut results: Vec<Option<ToolResultMessage>> = vec![None; calls.len()];
         let mut i = 0;
         let parallel = |c: &ToolCall| {
@@ -866,7 +1000,7 @@ impl Agent {
         text: String,
         messages: &mut Vec<Message>,
         new_messages: &mut Vec<Message>,
-        h: &RunHandles<'_>,
+        h: &RunCtx<'_>,
     ) {
         let m = Message::user(text);
         let _ = h
@@ -886,7 +1020,7 @@ impl Agent {
         git_before: &Option<std::collections::BTreeSet<String>>,
         messages: &mut Vec<Message>,
         new_messages: &mut Vec<Message>,
-        h: &RunHandles<'_>,
+        h: &RunCtx<'_>,
     ) -> GateStep {
         let cfg = self.ctx.verify.clone();
         let max = cfg.max_repair_rounds.max(1);
@@ -931,6 +1065,8 @@ impl Agent {
                 status,
                 rounds: round,
                 summary,
+                contradictions: Vec::new(),
+                halt: None,
             })
         };
         if !edited {
@@ -1084,7 +1220,7 @@ impl Agent {
     }
 
     /// The messages for the next request after observation masking.
-    fn request_view(&self, messages: &[Message], h: &RunHandles<'_>) -> Vec<Message> {
+    fn request_view(&self, messages: &[Message], h: &RunCtx<'_>) -> Vec<Message> {
         let specs = self.tool_specs();
         let overhead = (self.config.system_prompt.len() as u64
             + specs
@@ -1247,7 +1383,7 @@ impl Agent {
         }
     }
 
-    async fn run_one(&self, call: &ToolCall, h: &RunHandles<'_>) -> ToolResultMessage {
+    async fn run_one(&self, call: &ToolCall, h: &RunCtx<'_>) -> ToolResultMessage {
         let emit = |e: AgentEvent| {
             let _ = h.events.send(e);
         };
@@ -1305,6 +1441,26 @@ impl Agent {
             }
         };
         let summary = tool.summary(&args);
+        // The harness's own verification calls are not loop-checked.
+        let loop_checked = !call.id.starts_with("verify-auto-");
+        if loop_checked
+            && let Ok(mut st) = h.stop.lock()
+            && let crate::stop::CallCheck::Block(msg) = st.before_call(tool.name(), &args)
+        {
+            let r = to_result(
+                call,
+                engine::error(engine::ErrorKind::LoopBlocked, msg, None),
+            );
+            emit(AgentEvent::ToolExecutionStart {
+                call: call.clone(),
+                summary,
+            });
+            emit(AgentEvent::ToolExecutionEnd {
+                call: call.clone(),
+                result: r.clone(),
+            });
+            return r;
+        }
         let facts = CallFacts::from_call(tool.as_ref(), &args, &self.ctx);
 
         match self.gate.check(&facts) {
@@ -1429,11 +1585,22 @@ impl Agent {
             }
             break o;
         };
+        let raw_text = out.text_content();
+        let raw_error = out.is_error;
         self.annotate(tool.kind(), &facts, &mut out).await;
         engine::cap_output(&mut out, self.ctx.engine.max_output_chars);
         engine::tag_error(&mut out);
         let call_summary = tool.summary(&args);
         self.record_call(call, tool.as_ref(), &facts, &call_summary, &mut out);
+        if loop_checked
+            && let Some(note) = h
+                .stop
+                .lock()
+                .ok()
+                .and_then(|mut st| st.after_call(tool.name(), &args, &raw_text, raw_error))
+        {
+            out.content.push(Content::text(format!("\n{note}")));
+        }
         if !loaded_now.is_empty() && self.ctx.tool_set.is_dynamic() {
             out.content.push(Content::text(format!(
                 "\n[{} is now loaded for the rest of the session.]",

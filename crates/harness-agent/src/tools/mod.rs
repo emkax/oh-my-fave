@@ -154,6 +154,8 @@ pub struct ToolContext {
     /// Verification before completion. Off by default for a bare
     /// context; the runtime turns it on from settings.
     pub verify: Arc<crate::verify::VerifySettings>,
+    /// Loop, progress and budget limits for a run.
+    pub stop: Arc<crate::stop::StopSettings>,
     /// AGENTS.md / CLAUDE.md files already in the model's context, so a
     /// nested guide is added to a tool result only the first time.
     pub guides_seen: Arc<Mutex<crate::repo::notes::GuideTracker>>,
@@ -203,6 +205,7 @@ impl ToolContext {
                 gate: false,
                 ..Default::default()
             }),
+            stop: Arc::new(crate::stop::StopSettings::default()),
             guides_seen: Arc::new(Mutex::new(crate::repo::notes::GuideTracker::default())),
             cwd,
         }

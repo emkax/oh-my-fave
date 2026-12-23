@@ -30,6 +30,7 @@ pub mod session;
 pub mod settings;
 pub mod shell_risk;
 pub mod state;
+pub mod stop;
 pub mod subagent;
 pub mod tools;
 pub mod tui;

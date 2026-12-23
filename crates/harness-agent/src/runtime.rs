@@ -396,6 +396,7 @@ impl Runtime {
         ctx.engine = Arc::new(settings.engine.clone());
         ctx.context = Arc::new(settings.context.clone());
         ctx.verify = Arc::new(settings.verify.clone());
+        ctx.stop = Arc::new(settings.stop.clone());
         let mut rt = Self {
             settings,
             registry,

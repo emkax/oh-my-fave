@@ -37,6 +37,8 @@ pub enum ErrorKind {
     /// The tool ran and reported a failure (non-zero exit, failed check).
     Failed,
     Aborted,
+    /// The stop controller refused a call that keeps repeating.
+    LoopBlocked,
 }
 
 impl ErrorKind {
@@ -50,6 +52,7 @@ impl ErrorKind {
             Self::NotFound => "not_found",
             Self::Failed => "failed",
             Self::Aborted => "aborted",
+            Self::LoopBlocked => "loop_blocked",
         }
     }
 }

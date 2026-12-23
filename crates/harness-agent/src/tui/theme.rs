@@ -161,7 +161,7 @@ pub fn tool_color(name: &str) -> Color {
     let t = theme();
     match name {
         "read" | "grep" | "find" | "ls" => t.cyan,
-        "edit" | "write" => t.orange,
+        "edit" | "write" | "apply_patch" => t.orange,
         "bash" => t.accent2,
         "todo" => t.ok,
         _ => t.accent,

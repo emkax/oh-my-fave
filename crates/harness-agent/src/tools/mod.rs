@@ -6,6 +6,7 @@ pub mod edit;
 pub mod find;
 pub mod grep;
 pub mod ls;
+pub mod patch;
 pub mod read;
 pub mod task;
 pub mod todo;
@@ -330,6 +331,7 @@ pub fn builtin_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(read::ReadTool),
         Arc::new(write::WriteTool),
         Arc::new(edit::EditTool),
+        Arc::new(patch::ApplyPatchTool),
         Arc::new(bash::BashTool),
         Arc::new(grep::GrepTool),
         Arc::new(find::FindTool),

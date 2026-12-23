@@ -310,7 +310,7 @@ fn tool_lines(tool: &ToolItem, w: usize, expand: bool, spinner: usize) -> Vec<Li
         }
         ToolStatus::Error => head(&mut out, 6, fg(t.err)),
         ToolStatus::Ok => match tool.name.as_str() {
-            "edit" | "write" => {
+            "edit" | "write" | "apply_patch" => {
                 let diff = d.and_then(|d| d["diff"].as_str()).unwrap_or("");
                 let (a, r) = (
                     d.and_then(|d| d["added"].as_u64()).unwrap_or(0),

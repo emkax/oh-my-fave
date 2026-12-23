@@ -103,6 +103,11 @@ pub fn file_ops(messages: &[Message]) -> FileOps {
     for m in messages {
         if let Message::Assistant(a) = m {
             for tc in a.tool_calls() {
+                if tc.name == "apply_patch" {
+                    ops.modified
+                        .extend(crate::tools::patch::patch_paths(&tc.arguments));
+                    continue;
+                }
                 let Some(p) = tc.arguments.get("path").and_then(|v| v.as_str()) else {
                     continue;
                 };

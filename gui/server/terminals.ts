@@ -16,8 +16,12 @@ import { globalArgs } from './cli.ts';
 import { role as parseRole, ValidationError, type Role } from './validate.ts';
 
 function loadNodePty(): typeof import('node-pty') {
-  const req = typeof require === 'function' ? require : createRequire(import.meta.url);
-  return req('node-pty') as typeof import('node-pty');
+  // Do not reference `require` here: esbuild's ESM output (dist/server/main.mjs)
+  // replaces it with a shim that throws "Dynamic require is not supported".
+  // `__filename` exists only in the CommonJS Electron bundle; the ESM server and
+  // node --test use import.meta.url.
+  const anchor = typeof __filename === 'string' ? __filename : import.meta.url;
+  return createRequire(anchor)('node-pty') as typeof import('node-pty');
 }
 
 export type TerminalKind = 'shell' | 'tui' | 'agent';

@@ -90,20 +90,25 @@ try {
     assert.equal(wfJson.ok, true);
   }
 
-  // 5. WebSocket handshake with { t: 'auth', token } -> receives 'ready'
+  // 5. WebSocket handshake with { t: 'auth', token } -> receives 'ready', then
+  //    the built server can open a real PTY (regression: node-pty must load in
+  //    the ESM bundle, otherwise every terminal and /skill: run fails).
   await new Promise((resolveWs, rejectWs) => {
     const ws = new WebSocket(`${origin.replace('http', 'ws')}/ws`, { origin });
-    const timeout = setTimeout(() => rejectWs(new Error('WS ready timeout')), 5000);
+    const timeout = setTimeout(() => rejectWs(new Error('WS ready/terminal timeout')), 8000);
     ws.on('open', () => ws.send(JSON.stringify({ t: 'auth', token })));
     ws.on('message', (raw) => {
       const msg = JSON.parse(raw.toString());
       if (msg.t === 'ready') {
+        ws.send(JSON.stringify({ t: 'term.create', reqId: 'smoke', kind: 'shell', cols: 80, rows: 24 }));
+      } else if (msg.t === 'term.created' && msg.reqId === 'smoke') {
+        ws.send(JSON.stringify({ t: 'term.kill', id: msg.term.id }));
         clearTimeout(timeout);
         ws.close();
         resolveWs();
       } else if (msg.t === 'error') {
         clearTimeout(timeout);
-        rejectWs(new Error(`WS auth error: ${msg.error}`));
+        rejectWs(new Error(`WS error: ${msg.error}`));
       }
     });
     ws.on('error', (err) => {

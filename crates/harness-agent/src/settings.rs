@@ -136,6 +136,8 @@ pub struct Settings {
     pub tools: crate::tools::loading::LoadingSettings,
     /// Timeouts, retries and output limits around tool calls.
     pub engine: crate::tools::engine::EngineSettings,
+    /// Token budget: observation masking, dedupe, task-state recitation.
+    pub context: crate::budget::ContextSettings,
 }
 
 impl Default for Settings {
@@ -157,6 +159,7 @@ impl Default for Settings {
             lsp: crate::lsp::LspSettings::default(),
             tools: crate::tools::loading::LoadingSettings::default(),
             engine: crate::tools::engine::EngineSettings::default(),
+            context: crate::budget::ContextSettings::default(),
         }
     }
 }

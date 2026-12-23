@@ -9,6 +9,7 @@
 pub mod abort;
 pub mod agent;
 pub mod auth;
+pub mod budget;
 pub mod checks;
 pub mod compaction;
 pub mod context;
@@ -28,6 +29,7 @@ pub mod runtime;
 pub mod session;
 pub mod settings;
 pub mod shell_risk;
+pub mod state;
 pub mod subagent;
 pub mod tools;
 pub mod tui;

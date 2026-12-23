@@ -386,6 +386,7 @@ impl Runtime {
         }
         ctx.tool_set = tool_set;
         ctx.engine = Arc::new(settings.engine.clone());
+        ctx.context = Arc::new(settings.context.clone());
         let mut rt = Self {
             settings,
             registry,
@@ -415,6 +416,7 @@ impl Runtime {
             sessions_root: dir,
         };
         rt.auto_compaction = rt.settings.compaction.enabled;
+        rt.restore_task_state();
         rt.rebuild_prompt();
         rt.usage = rt.session_usage();
         Ok(rt)
@@ -631,12 +633,16 @@ impl Runtime {
         let settings = self.settings.compaction.clone();
         let session = self.session.clone();
         let guides = self.ctx.guides_seen.clone();
+        let task = self.ctx.task.clone();
+        let observations = self.ctx.observations.clone();
         Some(Arc::new(
             move |messages: &[Message], model: &ModelInfo, abort: &AbortSignal| {
                 let provider = provider.clone();
                 let settings = settings.clone();
                 let session = session.clone();
                 let guides = guides.clone();
+                let task = task.clone();
+                let observations = observations.clone();
                 let messages = messages.to_vec();
                 let model = model.clone();
                 let abort = abort.clone();
@@ -644,7 +650,7 @@ impl Runtime {
                     if !should_compact(&messages, &model, &settings) {
                         return None;
                     }
-                    let c = compaction::compact(
+                    let mut c = compaction::compact(
                         provider.as_ref(),
                         &model,
                         &messages,
@@ -654,7 +660,11 @@ impl Runtime {
                     )
                     .await
                     .ok()??;
+                    append_task_state(&mut c.summary, &task);
                     record_compaction(&session, &messages, &c).ok()?;
+                    if let Ok(mut o) = observations.lock() {
+                        o.reset_visibility();
+                    }
                     // Nested guides shown in tool results were summarized away.
                     if let Ok(mut g) = guides.lock() {
                         g.reset();
@@ -797,7 +807,55 @@ impl Runtime {
             .await;
         self.is_running = false;
         self.usage.add(&out.usage);
+        self.persist_task_state();
         out
+    }
+
+    /// Writes the task state to the session when it changed.
+    pub fn persist_task_state(&self) {
+        let Ok(st) = self.ctx.task.lock() else { return };
+        if !st.has_progress() {
+            return;
+        }
+        let Ok(data) = serde_json::to_value(&*st) else {
+            return;
+        };
+        // The turn counter alone is not worth an entry.
+        let without_turn = |v: &Value| {
+            let mut v = v.clone();
+            v["turn"] = Value::Null;
+            v
+        };
+        if let Ok(mut s) = self.session.lock()
+            && s.latest_custom(crate::state::CUSTOM_TYPE)
+                .map(|v| without_turn(&v))
+                != Some(without_turn(&data))
+        {
+            let _ = s.append(EntryData::Custom {
+                custom_type: crate::state::CUSTOM_TYPE.into(),
+                data,
+            });
+        }
+    }
+
+    /// Loads the task state saved on the active branch (or starts empty).
+    fn restore_task_state(&self) {
+        let saved = self
+            .session
+            .lock()
+            .ok()
+            .and_then(|s| s.latest_custom(crate::state::CUSTOM_TYPE))
+            .and_then(|v| serde_json::from_value::<crate::state::TaskState>(v).ok())
+            .unwrap_or_default();
+        if let Ok(mut t) = self.ctx.todos.lock() {
+            *t = saved.as_todos();
+        }
+        if let Ok(mut st) = self.ctx.task.lock() {
+            *st = saved;
+        }
+        if let Ok(mut o) = self.ctx.observations.lock() {
+            *o = crate::budget::ObservationStore::default();
+        }
     }
 
     /// Compacts the current context now. Returns `None` when there is too little to compact.
@@ -813,7 +871,7 @@ impl Runtime {
             .keep_recent_tokens
             .min((context_tokens(&messages) / 3) as u32)
             .max(1000);
-        let Some(c) = compaction::compact(
+        let Some(mut c) = compaction::compact(
             self.provider.as_ref(),
             &self.model,
             &messages,
@@ -825,7 +883,11 @@ impl Runtime {
         else {
             return Ok(None);
         };
+        append_task_state(&mut c.summary, &self.ctx.task);
         record_compaction(&self.session, &messages, &c)?;
+        if let Ok(mut o) = self.ctx.observations.lock() {
+            o.reset_visibility();
+        }
         self.usage.add(&c.usage);
         self.reset_guides();
         Ok(Some(c))
@@ -846,6 +908,7 @@ impl Runtime {
         // jobs; dropping the table stops them.
         self.ctx.jobs = crate::tools::jobs::JobTable::new();
         self.reset_guides();
+        self.restore_task_state();
         Ok(())
     }
 
@@ -854,6 +917,7 @@ impl Runtime {
         self.session = Arc::new(Mutex::new(s));
         self.usage = self.session_usage();
         self.reset_guides();
+        self.restore_task_state();
         Ok(())
     }
 
@@ -877,6 +941,7 @@ impl Runtime {
             .fork(&dir, before)?;
         let path = forked.path.clone().unwrap_or_default();
         self.session = Arc::new(Mutex::new(forked));
+        self.restore_task_state();
         Ok(path)
     }
 
@@ -911,7 +976,9 @@ impl Runtime {
             "totalMessages": msgs.len(),
             "tokens": {"input": self.usage.input, "output": self.usage.output, "cacheRead": self.usage.cache_read, "cacheWrite": self.usage.cache_write, "total": self.usage.total_tokens},
             "cost": self.usage.cost.total,
-            "contextUsage": {"tokens": ctx, "contextWindow": self.model.context_window, "percent": if self.model.context_window > 0 { (ctx * 100 / u64::from(self.model.context_window)).min(100) } else { 0 }}
+            "contextUsage": {"tokens": ctx, "contextWindow": self.model.context_window, "percent": if self.model.context_window > 0 { (ctx * 100 / u64::from(self.model.context_window)).min(100) } else { 0 }},
+            "contextBudget": self.ctx.observations.lock().map(|o| json!({"maskedObservations": o.masked_count(), "tokensSavedByMasking": o.saved_tokens})).unwrap_or(Value::Null),
+            "taskState": self.ctx.task.lock().ok().filter(|t| !t.is_empty()).map(|t| t.digest())
         })
     }
 
@@ -1470,6 +1537,7 @@ impl Runtime {
                 if let Ok(mut s) = self.session.lock() {
                     s.set_leaf(parent.as_deref())?;
                 }
+                self.restore_task_state();
                 Ok(CommandResult::Prompt(text))
             }
             "tree" => {
@@ -1622,6 +1690,19 @@ impl Runtime {
                 "unknown command /{other}; try /help"
             ))),
         }
+    }
+}
+
+/// Appends the structured task state to a compaction summary, so the
+/// plan, criteria, decisions, files and checks survive it verbatim.
+fn append_task_state(summary: &mut String, task: &Mutex<crate::state::TaskState>) {
+    if let Ok(st) = task.lock()
+        && !st.is_empty()
+    {
+        summary.push_str(&format!(
+            "\n\n<task-state>\nStructured state kept by the harness (authoritative):\n{}\n</task-state>",
+            st.render()
+        ));
     }
 }
 

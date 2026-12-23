@@ -225,6 +225,9 @@ impl TaskTool {
         ctx.depth = parent.ctx.depth + 1;
         ctx.read_files = Arc::new(Mutex::new(HashMap::new()));
         ctx.todos = Arc::new(Mutex::new(Vec::new()));
+        // Own task state and outputs: the subagent's objective is its prompt.
+        ctx.task = Arc::new(Mutex::new(crate::state::TaskState::default()));
+        ctx.observations = crate::budget::ObservationStore::new();
         // A fresh context window has seen only the system prompt's guides.
         ctx.guides_seen = Arc::new(Mutex::new(crate::repo::notes::GuideTracker::with_base(
             self.env.context_files.iter().map(|f| f.path.clone()),

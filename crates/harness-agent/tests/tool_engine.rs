@@ -122,6 +122,11 @@ fn agent(
     }
     ctx.tool_set = set;
     ctx.engine = Arc::new(engine);
+    // This test checks raw outputs; no task-state digest appended.
+    ctx.context = Arc::new(harness_agent::budget::ContextSettings {
+        recite_every: 0,
+        ..Default::default()
+    });
     let a = Agent {
         config: AgentConfig {
             model: ModelRegistry::default().find("scripted/scripted").unwrap(),

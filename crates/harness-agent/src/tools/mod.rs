@@ -13,6 +13,7 @@ pub mod jobs;
 pub mod loading;
 pub mod ls;
 pub mod patch;
+pub mod plan;
 pub mod read;
 pub mod search;
 pub mod task;
@@ -143,6 +144,12 @@ pub struct ToolContext {
     pub tool_set: Arc<loading::ToolSet>,
     /// Timeouts, retries and output limits around every tool call.
     pub engine: Arc<engine::EngineSettings>,
+    /// Structured task state (plan, acceptance, files, checks, errors).
+    pub task: Arc<Mutex<crate::state::TaskState>>,
+    /// Full tool outputs for `recall`, dedupe and masking.
+    pub observations: Arc<Mutex<crate::budget::ObservationStore>>,
+    /// Token budget for what is sent to the model.
+    pub context: Arc<crate::budget::ContextSettings>,
     /// AGENTS.md / CLAUDE.md files already in the model's context, so a
     /// nested guide is added to a tool result only the first time.
     pub guides_seen: Arc<Mutex<crate::repo::notes::GuideTracker>>,
@@ -185,6 +192,9 @@ impl ToolContext {
             lsp: crate::lsp::LspPool::new(&cwd, crate::lsp::LspSettings::default(), Vec::new()),
             tool_set: loading::ToolSet::all(),
             engine: Arc::new(engine::EngineSettings::default()),
+            task: Arc::new(Mutex::new(crate::state::TaskState::default())),
+            observations: crate::budget::ObservationStore::new(),
+            context: Arc::new(crate::budget::ContextSettings::default()),
             guides_seen: Arc::new(Mutex::new(crate::repo::notes::GuideTracker::default())),
             cwd,
         }
@@ -377,6 +387,8 @@ pub fn builtin_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(find::FindTool),
         Arc::new(ls::LsTool),
         Arc::new(web::WebFetchTool::default()),
+        Arc::new(plan::PlanTool),
+        Arc::new(crate::budget::RecallTool),
         Arc::new(todo::TodoTool),
     ]
 }

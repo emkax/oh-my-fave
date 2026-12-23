@@ -704,7 +704,7 @@ impl App {
             }
             AgentEvent::ToolExecutionEnd { call, result } => {
                 let text = result.text();
-                if call.name == "todo"
+                if (call.name == "todo" || call.name == "plan")
                     && let Some(list) = result.details.as_ref().and_then(|d| d.get("todos"))
                     && let Ok(t) = serde_json::from_value::<Vec<TodoItem>>(list.clone())
                 {

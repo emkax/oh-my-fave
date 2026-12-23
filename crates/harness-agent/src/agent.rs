@@ -427,6 +427,18 @@ impl Agent {
         let mut error: Option<String> = None;
 
         emit(AgentEvent::AgentStart);
+        if let Ok(mut st) = self.ctx.task.lock() {
+            let text: String = prompt
+                .iter()
+                .filter_map(|c| match c {
+                    Content::Text { text } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            st.seed_objective(&text);
+        }
+        let mut tool_turns = 0u32;
         let first = Message::User(crate::types::UserMessage {
             content: prompt,
             timestamp: now_ms(),
@@ -473,7 +485,11 @@ impl Agent {
                 }
                 turns += 1;
                 emit(AgentEvent::TurnStart { turn: turns });
-                let assistant = match self.stream_with_retry(&messages, &h).await {
+                if let Ok(mut st) = self.ctx.task.lock() {
+                    st.turn += 1;
+                }
+                let request = self.request_view(&messages, &h);
+                let assistant = match self.stream_with_retry(&request, &h).await {
                     Ok(a) => a,
                     Err(e) => {
                         error = Some(e.to_string());
@@ -507,11 +523,26 @@ impl Agent {
                     break 'outer;
                 }
                 let calls: Vec<ToolCall> = assistant.tool_calls().into_iter().cloned().collect();
-                let results = if calls.is_empty() {
+                let mut results = if calls.is_empty() {
                     Vec::new()
                 } else {
                     self.run_tools(&calls, &h).await
                 };
+                // Recite the task state at the end of the context every few
+                // tool turns, so the plan stays in view in long runs.
+                if !results.is_empty() {
+                    tool_turns += 1;
+                    let every = self.ctx.context.recite_every;
+                    if every > 0
+                        && tool_turns.is_multiple_of(every)
+                        && let Ok(st) = self.ctx.task.lock()
+                        && !st.is_empty()
+                        && let Some(last) = results.last_mut()
+                    {
+                        last.content
+                            .push(Content::text(format!("\n{}", st.digest())));
+                    }
+                }
                 for r in &results {
                     // Subagents report what their own model calls cost.
                     if let Some(u) = crate::subagent::subagent_usage(r.details.as_ref()) {
@@ -720,6 +751,118 @@ impl Agent {
                 })
             })
             .collect()
+    }
+
+    /// The messages for the next request after observation masking.
+    fn request_view(&self, messages: &[Message], h: &RunHandles<'_>) -> Vec<Message> {
+        let specs = self.tool_specs();
+        let overhead = (self.config.system_prompt.len() as u64
+            + specs
+                .iter()
+                .map(|s| s.description.len() as u64 + s.parameters.to_string().len() as u64)
+                .sum::<u64>())
+        .div_ceil(4);
+        let summarize = |c: &ToolCall| {
+            self.find_tool(&c.name)
+                .map_or_else(|| c.name.clone(), |t| t.summary(&c.arguments))
+        };
+        let (view, newly) = crate::budget::view(
+            messages,
+            &self.ctx.observations,
+            &self.ctx.context,
+            self.config.model.context_window,
+            overhead,
+            &summarize,
+        );
+        if newly > 0 {
+            let saved = self
+                .ctx
+                .observations
+                .lock()
+                .map(|s| s.saved_tokens)
+                .unwrap_or(0);
+            let _ = h.events.send(AgentEvent::Notice {
+                level: "info",
+                message: format!(
+                    "Hid {newly} more old tool output(s) from the model to stay within the token budget (~{saved} tokens saved in total); recall brings them back."
+                ),
+            });
+        }
+        view
+    }
+
+    /// Records what a finished call means for the task state, and replaces
+    /// an output identical to an earlier visible one by a pointer.
+    fn record_call(
+        &self,
+        call: &ToolCall,
+        tool: &dyn Tool,
+        facts: &CallFacts,
+        summary: &str,
+        out: &mut ToolOutput,
+    ) {
+        let rel = |p: &std::path::PathBuf| self.ctx.display(p);
+        let text = out.text_content();
+        if let Ok(mut st) = self.ctx.task.lock() {
+            if out.is_error {
+                let kind = out
+                    .details
+                    .as_ref()
+                    .and_then(|d| d["error"]["kind"].as_str())
+                    .unwrap_or("failed")
+                    .to_string();
+                let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+                st.record_error(tool.name(), &kind, &format!("{summary}: {first}"));
+            } else if tool.kind() == ToolKind::Edit {
+                let paths: Vec<String> = facts.paths.iter().map(rel).collect();
+                st.record_edit(&paths);
+            } else if tool.name() == "read" {
+                let paths: Vec<String> = facts.paths.iter().map(rel).collect();
+                st.record_read(&paths);
+            }
+            let details = out.details.clone().unwrap_or(Value::Null);
+            match tool.name() {
+                "bash"
+                    if facts
+                        .command
+                        .as_deref()
+                        .is_some_and(crate::state::is_test_command)
+                        && details.get("background").is_none() =>
+                {
+                    let passed = details["exitCode"].as_i64() == Some(0);
+                    st.record_check(
+                        "test",
+                        facts.command.as_deref().unwrap_or(""),
+                        passed,
+                        &crate::state::test_summary(&text),
+                    );
+                }
+                "diagnostics" if details["passed"].is_boolean() => {
+                    let first = text.lines().next().unwrap_or("");
+                    st.record_check("diagnostics", summary, details["passed"] == true, first);
+                }
+                _ => {}
+            }
+        }
+        let skip = matches!(
+            tool.name(),
+            "plan" | "recall" | "todo" | "tool_search" | "task"
+        );
+        if self.ctx.context.dedupe && !out.is_error && !skip && text.len() >= 400 {
+            let prev = self
+                .ctx
+                .observations
+                .lock()
+                .ok()
+                .and_then(|mut s| s.dedupe(&call.id, tool.name(), summary, &text));
+            if let Some(prev) = prev {
+                out.content = vec![Content::text(format!(
+                    "[Same output as the earlier {} call (id \"{prev}\", {} chars); nothing changed since. Use recall with that id if it is no longer in view.]",
+                    tool.name(),
+                    text.len()
+                ))];
+            }
+        }
     }
 
     /// Adds repository notes to a finished tool call: instructions from a
@@ -954,6 +1097,8 @@ impl Agent {
         self.annotate(tool.kind(), &facts, &mut out).await;
         engine::cap_output(&mut out, self.ctx.engine.max_output_chars);
         engine::tag_error(&mut out);
+        let call_summary = tool.summary(&args);
+        self.record_call(call, tool.as_ref(), &facts, &call_summary, &mut out);
         if !loaded_now.is_empty() && self.ctx.tool_set.is_dynamic() {
             out.content.push(Content::text(format!(
                 "\n[{} is now loaded for the rest of the session.]",

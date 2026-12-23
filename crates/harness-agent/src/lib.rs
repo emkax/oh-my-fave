@@ -25,6 +25,7 @@ pub mod runtime;
 pub mod session;
 pub mod settings;
 pub mod shell_risk;
+pub mod subagent;
 pub mod tools;
 pub mod tui;
 pub mod types;

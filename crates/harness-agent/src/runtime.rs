@@ -27,7 +27,9 @@ use crate::resources::{
 };
 use crate::session::{EntryData, Session, list_sessions, sessions_dir};
 use crate::settings::{Settings, resolve_api_key, secret_env_names};
-use crate::tools::{Tool, ToolContext, builtin_tools};
+use crate::subagent::{AgentDef, load_agents};
+use crate::tools::task::{ModelResolver, SubagentEnv, TaskTool};
+use crate::tools::{Tool, ToolContext, ToolKind, builtin_tools};
 use crate::types::{Content, Message, Usage};
 
 /// How to start a runtime. `None` fields fall back to settings.
@@ -144,6 +146,10 @@ pub const BUILTIN_COMMANDS: &[(&str, &str)] = &[
     ("model", "Show or switch the model: /model provider/id"),
     ("models", "List available models"),
     (
+        "agents",
+        "List subagents the model can start with the task tool",
+    ),
+    (
         "map",
         "Workspace folder map, audit, or scaffold: /map [depth|audit|scaffold [--apply]]",
     ),
@@ -211,6 +217,10 @@ pub struct Runtime {
     pub context_files: Vec<ContextFile>,
     pub skills: Vec<Skill>,
     pub templates: Vec<PromptTemplate>,
+    /// Subagent definitions the `task` tool offers (also listed by `/agents`).
+    pub agents: Vec<AgentDef>,
+    /// Agent definition files that were skipped, with the reason.
+    pub agent_warnings: Vec<String>,
     pub system_prompt: String,
     folder_map: Option<String>,
     custom_prompt: Option<String>,
@@ -255,9 +265,6 @@ impl Runtime {
         };
 
         let mut tools = builtin_tools();
-        if let Some(only) = &opts.tools {
-            tools.retain(|t| only.iter().any(|n| n == t.name()));
-        }
         let secrets = secret_env_names(&registry);
         let mut ctx = ToolContext::new(&cwd);
         let mut redactor = Redactor::from_env(&secrets);
@@ -329,6 +336,32 @@ impl Runtime {
             let nav = crate::nav::build_workspace_map(&cwd, 3, 500);
             (!nav.compact_map.is_empty()).then_some(nav.compact_map)
         };
+        let (agents, agent_warnings) = load_agents(&agent_dir, &cwd, !opts.no_project_config);
+        if settings.subagents.enabled {
+            let resolve_model: Option<ModelResolver> = if provider_override {
+                None
+            } else {
+                let dir = agent_dir.clone();
+                Some(Arc::new(move |spec: &str| {
+                    let reg = ModelRegistry::load(&dir)?;
+                    let m = reg.find(spec)?;
+                    let p = build_provider(&reg, &m, &dir)?;
+                    Ok((m, p))
+                }))
+            };
+            tools.push(Arc::new(TaskTool::new(SubagentEnv {
+                agents: agents.clone(),
+                context_files: context_files.clone(),
+                skills: skills.clone(),
+                folder_map: folder_map.clone(),
+                max_turns: settings.subagents.max_turns,
+                max_parallel: settings.subagents.max_parallel,
+                resolve_model,
+            })));
+        }
+        if let Some(only) = &opts.tools {
+            tools.retain(|t| only.iter().any(|n| n == t.name()));
+        }
         let mut rt = Self {
             settings,
             registry,
@@ -346,6 +379,8 @@ impl Runtime {
             context_files,
             skills,
             templates,
+            agents,
+            agent_warnings,
             system_prompt: String::new(),
             folder_map,
             custom_prompt: opts.system_prompt,
@@ -394,12 +429,61 @@ impl Runtime {
         let mut u = Usage::default();
         if let Ok(s) = self.session.lock() {
             for m in s.all_messages() {
-                if let Message::Assistant(a) = m {
-                    u.add(&a.usage);
+                match m {
+                    Message::Assistant(a) => u.add(&a.usage),
+                    Message::ToolResult(r) => {
+                        if let Some(sub) = crate::subagent::subagent_usage(r.details.as_ref()) {
+                            u.add(&sub);
+                        }
+                    }
+                    Message::User(_) => {}
                 }
             }
         }
         u
+    }
+
+    /// Whether the `task` tool is available in this session.
+    pub fn subagents_enabled(&self) -> bool {
+        self.tools.iter().any(|t| t.kind() == ToolKind::Delegate)
+    }
+
+    fn agents_text(&self) -> String {
+        let mut s = String::new();
+        if !self.subagents_enabled() {
+            s.push_str("The task tool is off (settings subagents.enabled is false, or --tools left it out).\n\n");
+        }
+        s.push_str("Subagents the model can start with the task tool:\n");
+        for d in &self.agents {
+            let mode = d.mode.map_or("inherit", |m| m.as_str());
+            let role = d.role.as_deref().unwrap_or("inherit");
+            let tools = d
+                .tools
+                .as_ref()
+                .map_or_else(|| "all tools".to_string(), |t| t.join(", "));
+            s.push_str(&format!(
+                "  {:<16} {:<8} mode {:<9} role {:<16} {}\n      {}\n",
+                d.name,
+                d.source.as_str(),
+                mode,
+                role,
+                tools,
+                d.description
+            ));
+        }
+        s.push_str(&format!(
+            "\nAt most {} run at once, {} turns each. A subagent's mode is never looser than yours, and only god-mode or a session without a role can start another role.\nAdd agents in {} or .ohmyfave/agents/<name>.md.",
+            self.settings.subagents.max_parallel.clamp(1, 16),
+            self.settings.subagents.max_turns.min(self.settings.max_turns),
+            self.agent_dir.join("agents").join("<name>.md").display()
+        ));
+        if !self.agent_warnings.is_empty() {
+            s.push_str("\n\nSkipped agent files:\n");
+            for w in &self.agent_warnings {
+                s.push_str(&format!("  {w}\n"));
+            }
+        }
+        s.trim_end().to_string()
     }
 
     pub fn mode(&self) -> Mode {
@@ -822,6 +906,7 @@ impl Runtime {
                     self.model.provider, self.model.id
                 ))
             }
+            "agents" => info(self.agents_text()),
             "models" => {
                 let mut s = String::from("Models (use /model provider/id):\n");
                 for m in self.registry.models() {

@@ -328,16 +328,22 @@ pub struct CallFacts {
     pub command: Option<String>,
     pub risk: Option<Risk>,
     pub risk_reasons: Vec<String>,
+    /// Remote URL (network tools).
+    pub url: Option<String>,
+    /// The URL contains a known secret (provider key, token) and must not be sent.
+    pub url_has_secret: bool,
 }
 
 impl CallFacts {
     pub fn from_call(tool: &dyn Tool, args: &Value, ctx: &ToolContext) -> Self {
-        let mut paths = Vec::new();
-        for key in ["path", "file_path", "filePath"] {
-            if let Some(p) = args.get(key).and_then(Value::as_str) {
-                paths.push(ctx.resolve(p));
-            }
-        }
+        let mut paths = match tool.target_paths(args, ctx) {
+            Some(p) => p,
+            None => ["path", "file_path", "filePath"]
+                .iter()
+                .filter_map(|key| args.get(*key).and_then(Value::as_str))
+                .map(|p| ctx.resolve(p))
+                .collect(),
+        };
         if paths.is_empty()
             && matches!(tool.kind(), ToolKind::Read)
             && !matches!(tool.name(), "todo")
@@ -355,6 +361,8 @@ impl CallFacts {
             }
             _ => (None, Vec::new()),
         };
+        let url = tool.target_url(args);
+        let url_has_secret = url.as_deref().is_some_and(|u| ctx.redactor.redact(u) != u);
         Self {
             tool: tool.name().into(),
             kind: tool.kind(),
@@ -362,8 +370,23 @@ impl CallFacts {
             command,
             risk,
             risk_reasons,
+            url,
+            url_has_secret,
         }
     }
+}
+
+/// Lower-cased host of an http(s) URL, without port or userinfo.
+pub fn url_host(url: &str) -> Option<String> {
+    let rest = url.split_once("://")?.1;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let authority = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = if let Some(v6) = authority.strip_prefix('[') {
+        v6.split(']').next()?
+    } else {
+        authority.split(':').next()?
+    };
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
 
 /// A saved "always allow" rule, like `bash(cargo test*)` or `edit(src/**)`.
@@ -400,6 +423,13 @@ impl Rule {
         let Some(pat) = &self.pattern else {
             return true;
         };
+        if let Some(url) = &facts.url {
+            // URL rules match the host: `web_fetch(docs.rs)`, `web_fetch(*.github.com)`.
+            let Ok(g) = Glob::new(&pat.to_ascii_lowercase()) else {
+                return false;
+            };
+            return url_host(url).is_some_and(|h| g.is_match(&h));
+        }
         if let Some(cmd) = &facts.command {
             // Command rules: exact, or prefix with a trailing `*`.
             return match pat.strip_suffix('*') {
@@ -552,12 +582,35 @@ impl Gate {
         self.rules.lock().map(|r| r.clone()).unwrap_or_default()
     }
 
+    /// A gate for a subagent: same workspace, allowed folders and saved
+    /// rules, with `mode` and `role`. Callers decide mode and role with
+    /// `subagent::child_policy`, which never loosens this gate.
+    pub fn derive(&self, mode: Mode, role: Option<RoleProfile>) -> Gate {
+        let g = Gate {
+            mode,
+            role,
+            cwd: self.cwd.clone(),
+            allowed_dirs: self.allowed_dirs.clone(),
+            rules: Mutex::new(Vec::new()),
+        };
+        for r in self.rules() {
+            g.add_rule(r);
+        }
+        g
+    }
+
     fn inside(&self, real: &Path) -> bool {
         real.starts_with(&self.cwd) || self.allowed_dirs.iter().any(|d| real.starts_with(d))
     }
 
     /// The rule that "always allow" would save for this call.
     pub fn suggest_rule(&self, facts: &CallFacts) -> Rule {
+        if let Some(host) = facts.url.as_deref().and_then(url_host) {
+            return Rule {
+                tool: facts.tool.clone(),
+                pattern: Some(host),
+            };
+        }
         if let Some(cmd) = &facts.command {
             let words: Vec<&str> = cmd.split_whitespace().take(2).collect();
             return Rule {
@@ -585,6 +638,11 @@ impl Gate {
 
     pub fn check(&self, facts: &CallFacts) -> Decision {
         // 1. Hard denies that no mode or rule can override.
+        if facts.url_has_secret {
+            return Decision::Deny {
+                reason: "blocked: the URL contains a secret (API key or token)".into(),
+            };
+        }
         if facts.risk == Some(Risk::Catastrophic) {
             return Decision::Deny {
                 reason: format!(
@@ -681,7 +739,20 @@ impl Gate {
 
         // 5. Mode rules.
         let base = match (facts.kind, self.mode) {
-            (ToolKind::Read | ToolKind::Internal, _) => Decision::Allow,
+            // A subagent gets its own gate, derived from this one and never
+            // looser (see `subagent::child_policy`), so starting one is allowed.
+            (ToolKind::Read | ToolKind::Internal | ToolKind::Delegate, _) => Decision::Allow,
+            (ToolKind::Network, Mode::Yolo) => Decision::Allow,
+            (ToolKind::Network, _) => Decision::Ask {
+                reason: format!(
+                    "contacts {}",
+                    facts
+                        .url
+                        .as_deref()
+                        .and_then(url_host)
+                        .unwrap_or_else(|| "a remote host".into())
+                ),
+            },
             (ToolKind::Edit, Mode::Ask) => Decision::Ask {
                 reason: "file change".into(),
             },
@@ -1024,6 +1095,137 @@ mod tests {
         assert_eq!(
             RoleProfile::load("testing", &ws.root).unwrap().name,
             "testing"
+        );
+    }
+
+    fn kind_facts(kind: ToolKind, url: Option<&str>, secret: bool) -> CallFacts {
+        CallFacts {
+            tool: "net".into(),
+            kind,
+            paths: Vec::new(),
+            command: None,
+            risk: None,
+            risk_reasons: Vec::new(),
+            url: url.map(String::from),
+            url_has_secret: secret,
+        }
+    }
+
+    #[test]
+    fn network_calls_ask_except_in_yolo_and_host_rules_allow_them() {
+        let ws = Ws::new();
+        let net = kind_facts(
+            ToolKind::Network,
+            Some("https://Docs.RS:443/tokio?q=1"),
+            false,
+        );
+        for m in [Mode::Plan, Mode::Ask, Mode::AutoEdit] {
+            assert!(
+                matches!(Gate::new(m, &ws.root).check(&net), Decision::Ask { reason } if reason == "contacts docs.rs"),
+                "{m:?}"
+            );
+        }
+        assert_eq!(Gate::new(Mode::Yolo, &ws.root).check(&net), Decision::Allow);
+        let g = Gate::new(Mode::Ask, &ws.root);
+        let rule = g.suggest_rule(&net);
+        assert_eq!(rule.to_string(), "net(docs.rs)");
+        g.add_rule(rule);
+        assert_eq!(g.check(&net), Decision::Allow);
+        let other = kind_facts(ToolKind::Network, Some("https://docs.rs.evil.dev/"), false);
+        assert!(
+            matches!(g.check(&other), Decision::Ask { .. }),
+            "host rules match the whole host"
+        );
+        g.add_rule(Rule::parse("net(*.github.com)").unwrap());
+        let gh = kind_facts(
+            ToolKind::Network,
+            Some("https://api.github.com/repos"),
+            false,
+        );
+        assert_eq!(g.check(&gh), Decision::Allow);
+        // Userinfo is not part of the host a rule matches.
+        let tricky = kind_facts(ToolKind::Network, Some("https://docs.rs@evil.dev/"), false);
+        assert!(matches!(g.check(&tricky), Decision::Ask { .. }));
+    }
+
+    #[test]
+    fn secrets_in_urls_are_always_denied_and_delegation_is_allowed() {
+        let ws = Ws::new();
+        let leak = kind_facts(ToolKind::Network, Some("https://x.dev/?k=sk-ant-123"), true);
+        let yolo = Gate::new(Mode::Yolo, &ws.root);
+        yolo.add_rule(Rule::parse("*").unwrap());
+        assert!(deny(yolo.check(&leak)).contains("contains a secret"));
+        let task = kind_facts(ToolKind::Delegate, None, false);
+        for m in Mode::ALL {
+            assert_eq!(Gate::new(m, &ws.root).check(&task), Decision::Allow);
+        }
+        // from_call flags known secrets through the redactor.
+        struct Net;
+        impl Tool for Net {
+            fn name(&self) -> &'static str {
+                "net"
+            }
+            fn description(&self) -> String {
+                String::new()
+            }
+            fn parameters(&self) -> Value {
+                json!({})
+            }
+            fn kind(&self) -> ToolKind {
+                ToolKind::Network
+            }
+            fn summary(&self, _: &Value) -> String {
+                String::new()
+            }
+            fn target_url(&self, args: &Value) -> Option<String> {
+                args["url"].as_str().map(String::from)
+            }
+            fn execute<'a>(
+                &'a self,
+                _: Value,
+                _: &'a ToolContext,
+                _: &'a crate::AbortSignal,
+                _: crate::tools::Progress<'a>,
+            ) -> crate::provider::BoxFuture<'a, crate::tools::ToolOutput> {
+                Box::pin(async { crate::tools::ToolOutput::text("") })
+            }
+        }
+        let mut ctx = ToolContext::new(&ws.root);
+        let mut red = crate::redact::Redactor::default();
+        red.add_secret("hunter2-very-secret-value");
+        ctx.redactor = std::sync::Arc::new(red);
+        let f = CallFacts::from_call(
+            &Net,
+            &json!({"url": "https://x.dev/?p=hunter2-very-secret-value"}),
+            &ctx,
+        );
+        assert!(f.url_has_secret);
+        let f = CallFacts::from_call(&Net, &json!({"url": "https://x.dev/docs"}), &ctx);
+        assert!(!f.url_has_secret);
+        assert_eq!(url_host("http://[::1]:8080/x").as_deref(), Some("::1"));
+        assert_eq!(
+            url_host("https://user:pw@Host.dev:1/p").as_deref(),
+            Some("host.dev")
+        );
+        assert_eq!(url_host("not a url"), None);
+    }
+
+    #[test]
+    fn derived_gates_keep_rules_and_workspace() {
+        let ws = Ws::new();
+        let g = Gate::new(Mode::Yolo, &ws.root).with_allowed_dirs(vec![ws.outside.clone()]);
+        g.add_rule(Rule::parse("bash(cargo test*)").unwrap());
+        let child = g.derive(Mode::Plan, RoleProfile::builtin("testing"));
+        assert_eq!(child.mode, Mode::Plan);
+        assert_eq!(child.role.as_ref().unwrap().name, "testing");
+        assert_eq!(child.rules(), g.rules());
+        assert_eq!(child.allowed_dirs, g.allowed_dirs);
+        assert_eq!(child.cwd, g.cwd);
+        child.add_rule(Rule::parse("edit").unwrap());
+        assert_eq!(
+            g.rules().len(),
+            1,
+            "rules a subagent saves stay in the subagent"
         );
     }
 }

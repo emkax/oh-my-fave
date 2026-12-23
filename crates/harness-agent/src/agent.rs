@@ -22,7 +22,7 @@ use crate::model::{ModelInfo, ThinkingLevel};
 use crate::permission::{CallFacts, Decision, Gate};
 use crate::provider::{Provider, ProviderRequest, StreamEvent, retry_delay};
 use crate::settings::{QueueMode, RetrySettings};
-use crate::tools::{Tool, ToolContext, ToolKind, ToolOutput, spec};
+use crate::tools::{CallScope, Tool, ToolContext, ToolOutput, spec};
 use crate::types::{
     AssistantMessage, Content, Message, StopReason, ToolCall, ToolResultMessage, ToolSpec, Usage,
     now_ms,
@@ -367,6 +367,19 @@ fn tool_error(call: &ToolCall, text: impl Into<String>) -> ToolResultMessage {
     }
 }
 
+/// Tool arguments as a JSON object. Providers send an object or a JSON
+/// string; anything else (including invalid JSON) is `None`. A missing
+/// argument list is an empty object.
+fn parse_args(raw: &Value) -> Option<Value> {
+    match raw {
+        Value::Object(_) => Some(raw.clone()),
+        Value::String(s) => serde_json::from_str::<Value>(s)
+            .ok()
+            .filter(Value::is_object),
+        _ => Some(json!({})),
+    }
+}
+
 impl Agent {
     fn record(&self, list: &mut Vec<Message>, m: Message) {
         if let Some(sink) = &self.on_message {
@@ -488,6 +501,10 @@ impl Agent {
                     self.run_tools(&calls, &h).await
                 };
                 for r in &results {
+                    // Subagents report what their own model calls cost.
+                    if let Some(u) = crate::subagent::subagent_usage(r.details.as_ref()) {
+                        usage.add(&u);
+                    }
                     let m = Message::ToolResult(r.clone());
                     messages.push(m.clone());
                     self.record(&mut new_messages, m);
@@ -650,17 +667,19 @@ impl Agent {
     async fn run_tools(&self, calls: &[ToolCall], h: &RunHandles<'_>) -> Vec<ToolResultMessage> {
         let mut results: Vec<Option<ToolResultMessage>> = vec![None; calls.len()];
         let mut i = 0;
+        let parallel = |c: &ToolCall| {
+            let Some(t) = self.find_tool(&c.name) else {
+                return false;
+            };
+            parse_args(&c.arguments).is_some_and(|a| t.parallel_safe(&a, self.gate.mode))
+        };
         while i < calls.len() {
             if h.abort.is_aborted() {
                 break;
             }
-            let read_only = |c: &ToolCall| {
-                self.find_tool(&c.name)
-                    .is_some_and(|t| matches!(t.kind(), ToolKind::Read))
-            };
-            if read_only(&calls[i]) {
+            if parallel(&calls[i]) {
                 let mut j = i;
-                while j < calls.len() && read_only(&calls[j]) {
+                while j < calls.len() && parallel(&calls[j]) {
                     j += 1;
                 }
                 let futs = calls[i..j].iter().map(|c| self.run_one(c, h));
@@ -715,29 +734,23 @@ impl Agent {
             });
             return r;
         };
-        let args = if call.arguments.is_object() {
-            call.arguments.clone()
-        } else if let Some(s) = call.arguments.as_str() {
-            match serde_json::from_str::<Value>(s) {
-                Ok(v) if v.is_object() => v,
-                _ => {
-                    let r = tool_error(
-                        call,
-                        "Tool arguments were not valid JSON. Send an object matching the tool's parameters.",
-                    );
-                    emit(AgentEvent::ToolExecutionStart {
-                        call: call.clone(),
-                        summary: tool.name().into(),
-                    });
-                    emit(AgentEvent::ToolExecutionEnd {
-                        call: call.clone(),
-                        result: r.clone(),
-                    });
-                    return r;
-                }
+        let args = match parse_args(&call.arguments) {
+            Some(v) => v,
+            None => {
+                let r = tool_error(
+                    call,
+                    "Tool arguments were not valid JSON. Send an object matching the tool's parameters.",
+                );
+                emit(AgentEvent::ToolExecutionStart {
+                    call: call.clone(),
+                    summary: tool.name().into(),
+                });
+                emit(AgentEvent::ToolExecutionEnd {
+                    call: call.clone(),
+                    result: r.clone(),
+                });
+                return r;
             }
-        } else {
-            json!({})
         };
         let summary = tool.summary(&args);
         let facts = CallFacts::from_call(tool.as_ref(), &args, &self.ctx);
@@ -820,7 +833,19 @@ impl Agent {
                 partial: chunk.to_string(),
             });
         };
-        let out: ToolOutput = tool.execute(args, &self.ctx, h.abort, &progress).await;
+        let out: ToolOutput = tool
+            .execute_scoped(
+                args,
+                CallScope {
+                    agent: self,
+                    call_id: &call.id,
+                    events: h.events,
+                    approvals: h.approvals,
+                    abort: h.abort,
+                    progress: &progress,
+                },
+            )
+            .await;
         let result = ToolResultMessage {
             tool_call_id: call.id.clone(),
             tool_name: call.name.clone(),

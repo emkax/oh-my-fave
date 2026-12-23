@@ -91,6 +91,27 @@ impl Default for RetrySettings {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
+pub struct SubagentSettings {
+    /// Offer the `task` tool.
+    pub enabled: bool,
+    /// Subagents that may run at the same time (1–16).
+    pub max_parallel: usize,
+    /// Turn budget per subagent, capped by `maxTurns`.
+    pub max_turns: u32,
+}
+
+impl Default for SubagentSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_parallel: 4,
+            max_turns: 40,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub default_provider: Option<String>,
     pub default_model: Option<String>,
@@ -107,6 +128,7 @@ pub struct Settings {
     pub allowed_dirs: Vec<PathBuf>,
     /// Show thinking blocks in the TUI.
     pub show_thinking: bool,
+    pub subagents: SubagentSettings,
 }
 
 impl Default for Settings {
@@ -124,6 +146,7 @@ impl Default for Settings {
             shell_path: None,
             allowed_dirs: Vec::new(),
             show_thinking: true,
+            subagents: SubagentSettings::default(),
         }
     }
 }

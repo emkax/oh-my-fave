@@ -7,6 +7,7 @@ pub mod find;
 pub mod grep;
 pub mod ls;
 pub mod read;
+pub mod task;
 pub mod todo;
 pub mod write;
 
@@ -30,6 +31,10 @@ pub enum ToolKind {
     Edit,
     /// Runs shell commands.
     Execute,
+    /// Sends a request to a host outside this machine (`web_fetch`).
+    Network,
+    /// Starts a subagent. Every call the subagent makes passes its own gate.
+    Delegate,
     /// Changes only agent-internal state (for example the todo list).
     Internal,
 }
@@ -115,6 +120,8 @@ pub struct ToolContext {
     pub default_timeout_secs: u64,
     /// Extra environment for shell commands (applied before secrets are removed).
     pub extra_env: Arc<Vec<(String, String)>>,
+    /// 0 for the main agent, 1 inside a subagent. Subagents cannot start subagents.
+    pub depth: u8,
 }
 
 /// Strips Windows extended-length verbatim prefixes (`\\?\` / `\\?\UNC\`) so canonical
@@ -149,6 +156,7 @@ impl ToolContext {
             todos: Arc::new(Mutex::new(Vec::new())),
             default_timeout_secs: 120,
             extra_env: Arc::new(Vec::new()),
+            depth: 0,
         }
     }
 
@@ -260,6 +268,23 @@ pub trait Tool: Send + Sync {
     fn preview(&self, _args: &Value, _ctx: &ToolContext) -> Option<String> {
         None
     }
+    /// Every absolute path this call reads or changes, for the permission
+    /// gate. `None` means "use the `path` / `file_path` / `filePath`
+    /// argument". Tools that touch several files (`apply_patch`) must list
+    /// all of them, or the gate cannot check them.
+    fn target_paths(&self, _args: &Value, _ctx: &ToolContext) -> Option<Vec<PathBuf>> {
+        None
+    }
+    /// The remote URL a network tool will contact, for the permission gate.
+    fn target_url(&self, _args: &Value) -> Option<String> {
+        None
+    }
+    /// Whether this call may run at the same time as the other
+    /// parallel-safe calls in the same assistant message, given the
+    /// caller's permission mode. Default: only read tools.
+    fn parallel_safe(&self, _args: &Value, _mode: crate::permission::Mode) -> bool {
+        matches!(self.kind(), ToolKind::Read)
+    }
     fn execute<'a>(
         &'a self,
         args: Value,
@@ -267,6 +292,26 @@ pub trait Tool: Send + Sync {
         abort: &'a AbortSignal,
         progress: Progress<'a>,
     ) -> BoxFuture<'a, ToolOutput>;
+    /// Like `execute`, with access to the calling agent and its event and
+    /// approval channels. Only tools that start subagents need this; the
+    /// default calls `execute`.
+    fn execute_scoped<'a>(
+        &'a self,
+        args: Value,
+        scope: CallScope<'a>,
+    ) -> BoxFuture<'a, ToolOutput> {
+        self.execute(args, &scope.agent.ctx, scope.abort, scope.progress)
+    }
+}
+
+/// The calling agent and run, passed to `Tool::execute_scoped`.
+pub struct CallScope<'a> {
+    pub agent: &'a crate::agent::Agent,
+    pub call_id: &'a str,
+    pub events: &'a tokio::sync::mpsc::UnboundedSender<crate::agent::AgentEvent>,
+    pub approvals: &'a tokio::sync::mpsc::UnboundedSender<(String, crate::agent::ApprovalSender)>,
+    pub abort: &'a AbortSignal,
+    pub progress: Progress<'a>,
 }
 
 /// Streaming partial output (bash stdout) while a tool runs.

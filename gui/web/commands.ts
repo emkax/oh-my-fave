@@ -1,9 +1,13 @@
 // Shared slash-command catalog, skill type, and agent terminal dispatcher.
 // Keeps 1-click chips, the Command & Skill Palette, and the sidebar in sync.
 
+import { resolveSkillRole, skillCommand, type SkillSummary } from './catalog.ts';
+import { ROLE_INFO } from './roles.ts';
 import { socket } from './socket.ts';
 import { activeTerminal, notify, panelTab, panelVisible, selectedRole, surface } from './state.ts';
 import { focusTerminal } from './terminal.tsx';
+
+export { relativeSkillPath, type SkillSummary } from './catalog.ts';
 
 export interface SlashCommandItem {
   command: string;
@@ -12,16 +16,6 @@ export interface SlashCommandItem {
   summary: string;
   execute: boolean;
   icon: string;
-}
-
-export interface SkillSummary {
-  name: string;
-  description: string;
-  compatible_roles: string[];
-  estimated_tokens: number;
-  skill_dir: string;
-  tags: string[];
-  version?: string;
 }
 
 export const SLASH_COMMANDS: SlashCommandItem[] = [
@@ -154,16 +148,34 @@ export const SIDEBAR_SLASH_COMMANDS: string[] = [
   '/context',
 ];
 
-export function relativeSkillPath(skillDir: string, workspace: string): string | null {
-  const normDir = skillDir.replace(/\\/g, '/');
-  const normWs = workspace.replace(/\\/g, '/').replace(/\/+$/, '');
-  if (!normWs) return null;
-  if (normDir.toLowerCase().startsWith(`${normWs.toLowerCase()}/`)) {
-    return normDir.slice(normWs.length + 1);
+/**
+ * Runs `/skill:<name>` in an agent session whose role may load the skill.
+ * Uses `preferredRole` when compatible, otherwise the skill's own role, and
+ * says so. Returns the role used, or null when no role may run it.
+ */
+export async function runSkill(
+  skill: Pick<SkillSummary, 'name' | 'compatible_roles'>,
+  preferredRole?: string | null,
+  options?: { stayInManager?: boolean },
+): Promise<string | null> {
+  const preferred = preferredRole ?? selectedRole.value;
+  const role = resolveSkillRole(skill, preferred);
+  if (!role) {
+    notify('warning', `No role can run ${skill.name}`, 'Its skill-manifest.toml lists no built-in role in compatible_roles.');
+    return null;
   }
-  const idx = normDir.lastIndexOf('/skills/');
-  if (idx >= 0) return normDir.slice(idx + 1);
-  return null;
+  let command: string;
+  try {
+    command = skillCommand(skill.name);
+  } catch (e) {
+    notify('error', 'Skill not run', e instanceof Error ? e.message : String(e));
+    return null;
+  }
+  if (role !== preferred) {
+    notify('info', `Running ${command} as ${ROLE_INFO[role]?.label ?? role}`, `${ROLE_INFO[preferred]?.label ?? preferred} cannot load this skill, so it would arrive as plain text.`);
+  }
+  await sendAgentCommand(command, { role, execute: true, stayInManager: options?.stayInManager ?? false });
+  return role;
 }
 
 export async function sendAgentCommand(

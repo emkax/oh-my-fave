@@ -7,10 +7,11 @@ import { api, q } from './api.ts';
 import {
   QUICK_SLASH_COMMANDS,
   relativeSkillPath,
+  runSkill,
   sendAgentCommand,
   type SkillSummary,
 } from './commands.ts';
-import { newTerminal } from './panel.tsx';
+import { agentBackendLabel, newTerminal } from './panel.tsx';
 import {
   notify,
   openArtifact,
@@ -227,7 +228,7 @@ export function AgentPanel(): JSX.Element {
           </div>
           <div class="muted small">{info?.summary}</div>
           <div class="row gap">
-            <button class="btn primary grow" onClick={() => void newTerminal('agent', role)} title={`Open native Rust agent terminal as ${info?.label ?? role}`}>
+            <button class="btn primary grow" onClick={() => void newTerminal('agent', role)} title={`Open a ${agentBackendLabel()} terminal as ${info?.label ?? role}`}>
               <Icon name="hubot" /> Launch {info?.short ?? role}
             </button>
             <button class="btn" onClick={() => void sendAgentCommand('/login', { role, execute: true })} title="Connect a provider (/login)">
@@ -278,7 +279,7 @@ export function AgentPanel(): JSX.Element {
                 key={s.name}
                 class="skill-row"
                 title={`Run /skill:${s.name}`}
-                onClick={() => void sendAgentCommand(`/skill:${s.name}`, { role, execute: true })}
+                onClick={() => void runSkill(s, role)}
               >
                 <div class="skill-row-main">
                   <span class="skill-row-name">/skill:{s.name}</span>
@@ -319,7 +320,7 @@ export function AgentPanel(): JSX.Element {
               <div key={r.run_id} class="mini-run" onClick={() => showManager('workflows')}>
                 <div class="row gap">
                   <code>/{r.resolved_command}</code>
-                  <StateBadge state={r.state} />
+                  <StateBadge state={r.state} kind="workflow" />
                   <span class="grow" />
                   <span class="muted small">{timeAgo(r.created_at)}</span>
                 </div>

@@ -9,12 +9,13 @@ import type { WorkflowRun } from './agent.tsx';
 import { q } from './api.ts';
 import {
   relativeSkillPath,
+  runSkill,
   sendAgentCommand,
   SIDEBAR_SLASH_COMMANDS,
   SLASH_COMMANDS,
   type SkillSummary,
 } from './commands.ts';
-import { newTerminal } from './panel.tsx';
+import { agentBackendLabel, newTerminal } from './panel.tsx';
 import {
   managerView,
   openFile,
@@ -32,8 +33,10 @@ import {
   workspaceName,
   type ManagerView,
 } from './state.ts';
-import { Empty, ErrorBox, Icon, Loading, timeAgo, useApi } from './ui.tsx';
+import { Empty, ErrorBox, Icon, Loading, RoleChip, StateBadge, timeAgo, useApi } from './ui.tsx';
 import { AgentsView } from './views/agents.tsx';
+import { MapView } from './views/map.tsx';
+import { SkillsView } from './views/skills.tsx';
 import { ViewHeader } from './views/common.tsx';
 import { ApprovalsView, ContextView, HealthView, RunsView } from './views/harness.tsx';
 import { GithubView, PlansView, TemplatesView } from './views/plans.tsx';
@@ -68,14 +71,15 @@ function openWorkflowRun(runId: string): void {
 
 function InboxRow({ item, runs, plans }: { item: InboxItem; runs: WorkflowRun[]; plans: PlanSummary[] }): JSX.Element {
   const run = item.ref.runId ? runs.find((r) => r.run_id === item.ref.runId) : undefined;
-  const role = item.ref.role ? ROLE_INFO[item.ref.role] : undefined;
+  const state = item.ref.status ?? run?.state;
   return (
-    <div class={`inbox-item sev-${item.severity}`} style={{ '--role': role?.color ?? '#7aa2f7' } as CSSProperties}>
+    <div class={`inbox-item sev-${item.severity}`}>
       <Icon name={KIND_ICON[item.kind]} class="inbox-icon" />
       <div class="grow">
         <div class="row gap wrap">
           <strong>{item.title}</strong>
-          {role ? <span class="tag" style={{ color: role.color }}>{role.label}</span> : null}
+          {item.ref.role ? <RoleChip role={item.ref.role} /> : null}
+          {state ? <StateBadge state={state} kind={item.kind.startsWith('run-') ? 'run' : 'workflow'} /> : null}
           <span class="muted small">{timeAgo(item.at)}</span>
         </div>
         {item.detail ? <div class="muted small">{item.detail}</div> : null}
@@ -188,7 +192,7 @@ function InboxView(): JSX.Element {
           <button class="quick" onClick={() => void newTerminal('agent', selectedRole.value).then(() => (surface.value = 'editor'))}>
             <Icon name="hubot" />
             <strong>Launch {ROLE_INFO[selectedRole.value]?.label}</strong>
-            <span class="muted small">Interactive native Rust agent</span>
+            <span class="muted small">Interactive {agentBackendLabel()}</span>
           </button>
         </div>
         {error ? <ErrorBox error={error} onRetry={reload} /> : null}
@@ -221,6 +225,7 @@ const NAV: Array<{ section: string; items: Array<[ManagerView, string, string]> 
     items: [
       ['inbox', 'Inbox', 'inbox'],
       ['agents', 'Agents', 'hubot'],
+      ['map', 'Agent Map', 'globe'],
       ['workflows', 'Workflows', 'symbol-event'],
       ['runs', 'Runs', 'history'],
     ],
@@ -237,7 +242,8 @@ const NAV: Array<{ section: string; items: Array<[ManagerView, string, string]> 
   {
     section: 'Harness',
     items: [
-      ['context', 'Skills & Permissions', 'sparkle'],
+      ['skills', 'Skills', 'sparkle'],
+      ['context', 'Permissions & Tools', 'shield'],
       ['health', 'Health', 'pulse'],
       ['start', 'Getting started', 'rocket'],
     ],
@@ -308,6 +314,8 @@ export function AgentManager(): JSX.Element {
       <main class="mgr-content">
         {v === 'inbox' ? <InboxView /> : null}
         {v === 'agents' ? <AgentsView /> : null}
+        {v === 'map' ? <MapView /> : null}
+        {v === 'skills' ? <SkillsView /> : null}
         {v === 'workflows' ? <WorkflowsView /> : null}
         {v === 'runs' ? <RunsView /> : null}
         {v === 'plans' ? <PlansView /> : null}
@@ -408,7 +416,7 @@ export function HarnessSideView(): JSX.Element {
                 key={s.name}
                 class="skill-row"
                 title={`Run /skill:${s.name}`}
-                onClick={() => void sendAgentCommand(`/skill:${s.name}`, { role, execute: true })}
+                onClick={() => void runSkill(s, role)}
               >
                 <div class="skill-row-main">
                   <span class="skill-row-name">/skill:{s.name}</span>

@@ -188,6 +188,14 @@ pub const BUILTIN_COMMANDS: &[(&str, &str)] = &[
         "jobs",
         "List background jobs, or /jobs kill <id> to stop one",
     ),
+    (
+        "verify",
+        "Verify the task's changes now: /verify [targeted|full] [baseline]",
+    ),
+    (
+        "state",
+        "Show the task plan, acceptance criteria and evidence",
+    ),
     ("copy", "Print the last assistant reply"),
     ("clear", "Clear the screen (TUI)"),
     ("quit", "Exit"),
@@ -387,6 +395,7 @@ impl Runtime {
         ctx.tool_set = tool_set;
         ctx.engine = Arc::new(settings.engine.clone());
         ctx.context = Arc::new(settings.context.clone());
+        ctx.verify = Arc::new(settings.verify.clone());
         let mut rt = Self {
             settings,
             registry,
@@ -1014,6 +1023,32 @@ impl Runtime {
                 ))
             }
             "agents" => info(self.agents_text()),
+            "state" => info(
+                self.ctx
+                    .task
+                    .lock()
+                    .map(|t| t.render())
+                    .ok()
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| "No task state yet.".into()),
+            ),
+            "verify" => {
+                let mut a = json!({});
+                for w in args.split_whitespace() {
+                    match w {
+                        "targeted" | "full" => a["scope"] = json!(w),
+                        "baseline" => a["baseline"] = json!(true),
+                        "lint" => a["lint"] = json!(true),
+                        _ => {}
+                    }
+                }
+                if crate::tools::verify::changed_files(&a, &self.ctx).is_empty() {
+                    return info("Nothing to verify: no files were changed in this task.".into());
+                }
+                let r = crate::tools::verify::run_verification(&a, &self.ctx, abort, &|_| {}).await;
+                self.persist_task_state();
+                info(r.render())
+            }
             "jobs" => {
                 let mut parts = args.split_whitespace();
                 match (

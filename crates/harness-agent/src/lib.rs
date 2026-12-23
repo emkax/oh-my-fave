@@ -34,7 +34,9 @@ pub mod subagent;
 pub mod tools;
 pub mod tui;
 pub mod types;
+pub mod verify;
 pub mod walk;
+pub mod worktree;
 
 pub use abort::AbortSignal;
 pub use error::{AgentError, ProviderErrorKind, Result};

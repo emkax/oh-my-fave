@@ -109,6 +109,12 @@ pub enum AgentEvent {
     AgentSettled {
         aborted: bool,
     },
+    /// The completion gate's decision: a verification round or the final status.
+    Verification {
+        status: CompletionStatus,
+        round: u32,
+        summary: String,
+    },
 }
 
 fn stream_event_json(e: &StreamEvent) -> Value {
@@ -226,6 +232,13 @@ impl AgentEvent {
                 json!({"type": "agent_end", "messages": messages, "willRetry": false, "aborted": aborted, "errorMessage": error})
             }
             Self::AgentSettled { aborted } => json!({"type": "agent_settled", "aborted": aborted}),
+            Self::Verification {
+                status,
+                round,
+                summary,
+            } => {
+                json!({"type": "verification", "status": status, "round": round, "summary": summary})
+            }
         }
     }
 }
@@ -343,6 +356,55 @@ pub struct RunHandles<'a> {
     pub abort: &'a AbortSignal,
 }
 
+/// What the completion gate concluded about a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompletionStatus {
+    /// Changes passed verification and every acceptance criterion has evidence.
+    Verified,
+    /// Verification is still failing after the last repair round.
+    Failed,
+    /// Checks passed but acceptance criteria are still open, or the model
+    /// was asked to verify and did not.
+    Unverified,
+    /// No compiler, type checker or tests could be found for the changes.
+    Unverifiable,
+    /// The run changed no files.
+    NoChanges,
+    /// Verification could not run (denied, declined or aborted).
+    NotChecked,
+    /// A verification round failed; the model was asked to repair.
+    Repairing,
+}
+
+impl CompletionStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Verified => "verified",
+            Self::Failed => "failed",
+            Self::Unverified => "unverified",
+            Self::Unverifiable => "unverifiable",
+            Self::NoChanges => "no_changes",
+            Self::NotChecked => "not_checked",
+            Self::Repairing => "repairing",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Completion {
+    pub status: CompletionStatus,
+    /// Verification rounds run by the gate.
+    pub rounds: u32,
+    pub summary: String,
+}
+
+enum GateStep {
+    /// Feedback was added; let the model continue.
+    Continue,
+    Done(Completion),
+}
+
 /// Result of one prompt run.
 #[derive(Debug, Clone)]
 pub struct RunOutcome {
@@ -354,6 +416,8 @@ pub struct RunOutcome {
     pub usage: Usage,
     /// Set when compaction replaced earlier context during the run.
     pub compacted: Option<CompactionOutcome>,
+    /// The completion gate's verdict (when the gate is on and the run ended normally).
+    pub completion: Option<Completion>,
 }
 
 fn tool_error(call: &ToolCall, text: impl Into<String>) -> ToolResultMessage {
@@ -439,6 +503,15 @@ impl Agent {
             st.seed_objective(&text);
         }
         let mut tool_turns = 0u32;
+        let gate_on = self.ctx.verify.gate && self.ctx.depth == 0;
+        let edits_at_start = self.ctx.task.lock().map(|t| t.edit_count).unwrap_or(0);
+        let git_before = if gate_on {
+            self.git_snapshot().await
+        } else {
+            None
+        };
+        let mut rounds = 0u32;
+        let mut completion: Option<Completion> = None;
         let first = Message::User(crate::types::UserMessage {
             content: prompt,
             timestamp: now_ms(),
@@ -585,6 +658,22 @@ impl Agent {
                                     .into(),
                         });
                     }
+                    if gate_on && !h.abort.is_aborted() {
+                        match self
+                            .completion_gate(
+                                &mut rounds,
+                                edits_at_start,
+                                &git_before,
+                                &mut messages,
+                                &mut new_messages,
+                                &h,
+                            )
+                            .await
+                        {
+                            GateStep::Continue => continue,
+                            GateStep::Done(c) => completion = Some(c),
+                        }
+                    }
                     break;
                 }
             }
@@ -619,6 +708,7 @@ impl Agent {
             turns,
             usage,
             compacted,
+            completion,
         }
     }
 
@@ -751,6 +841,246 @@ impl Agent {
                 })
             })
             .collect()
+    }
+
+    /// Changed files in the git work tree, relative to cwd.
+    async fn git_snapshot(&self) -> Option<std::collections::BTreeSet<String>> {
+        let top = crate::worktree::toplevel(&self.ctx.cwd)?;
+        let files = crate::worktree::dirty_files(&self.ctx.cwd).await?;
+        Some(
+            files
+                .into_iter()
+                .filter_map(|p| {
+                    let abs = top.join(&p);
+                    abs.strip_prefix(&self.ctx.cwd)
+                        .ok()
+                        .map(|r| r.to_string_lossy().replace('\\', "/"))
+                })
+                .filter(|p| !p.starts_with(".ohmyfave/"))
+                .collect(),
+        )
+    }
+
+    fn inject(
+        &self,
+        text: String,
+        messages: &mut Vec<Message>,
+        new_messages: &mut Vec<Message>,
+        h: &RunHandles<'_>,
+    ) {
+        let m = Message::user(text);
+        let _ = h
+            .events
+            .send(AgentEvent::MessageStart { message: m.clone() });
+        let _ = h.events.send(AgentEvent::MessageEnd { message: m.clone() });
+        messages.push(m.clone());
+        self.record(new_messages, m);
+    }
+
+    /// Decides whether the run may finish: verifies changes and, while
+    /// rounds remain, sends failures back to the model to repair.
+    async fn completion_gate(
+        &self,
+        rounds: &mut u32,
+        edits_at_start: usize,
+        git_before: &Option<std::collections::BTreeSet<String>>,
+        messages: &mut Vec<Message>,
+        new_messages: &mut Vec<Message>,
+        h: &RunHandles<'_>,
+    ) -> GateStep {
+        let cfg = self.ctx.verify.clone();
+        let max = cfg.max_repair_rounds.max(1);
+        // Files changed by commands or subagents count too.
+        if let (Some(before), Some(now)) = (git_before, self.git_snapshot().await) {
+            let new: Vec<String> = now.difference(before).cloned().collect();
+            if !new.is_empty()
+                && let Ok(mut st) = self.ctx.task.lock()
+            {
+                let unseen: Vec<String> = new
+                    .into_iter()
+                    .filter(|p| !st.files_modified.contains(p))
+                    .collect();
+                if !unseen.is_empty() {
+                    st.record_edit(&unseen);
+                }
+            }
+        }
+        let (edited, verified_after_edit, acceptance_open) = match self.ctx.task.lock() {
+            Ok(st) => (
+                st.edit_count > edits_at_start,
+                st.checks
+                    .iter()
+                    .rev()
+                    .find(|c| c.kind == "verify")
+                    .is_some_and(|c| c.passed && c.edits_at == st.edit_count),
+                st.acceptance
+                    .iter()
+                    .filter(|c| c.status != crate::state::CriterionStatus::Passed)
+                    .map(|c| c.text.clone())
+                    .collect::<Vec<_>>(),
+            ),
+            Err(_) => (false, false, Vec::new()),
+        };
+        let done = |status: CompletionStatus, round: u32, summary: String| {
+            let _ = h.events.send(AgentEvent::Verification {
+                status,
+                round,
+                summary: summary.clone(),
+            });
+            GateStep::Done(Completion {
+                status,
+                rounds: round,
+                summary,
+            })
+        };
+        if !edited {
+            return done(
+                CompletionStatus::NoChanges,
+                *rounds,
+                "no files changed".into(),
+            );
+        }
+        let acceptance_ok = !cfg.require_acceptance || acceptance_open.is_empty();
+        if verified_after_edit && acceptance_ok {
+            return done(
+                CompletionStatus::Verified,
+                *rounds,
+                "verified by the model's own verify run".into(),
+            );
+        }
+        if *rounds >= max {
+            let status = if verified_after_edit {
+                CompletionStatus::Unverified
+            } else {
+                CompletionStatus::Failed
+            };
+            return done(
+                status,
+                *rounds,
+                format!("stopped after {max} verification round(s)"),
+            );
+        }
+        if !cfg.auto {
+            *rounds += 1;
+            self.inject(
+                format!(
+                    "<harness-verification round=\"{}/{max}\">\nYou changed files but have not verified them since the last change. Run verify (or diagnostics and the tests that cover the change), fix what fails, then finish. If verification is impossible here, say exactly why.\n</harness-verification>",
+                    *rounds
+                ),
+                messages,
+                new_messages,
+                h,
+            );
+            return GateStep::Continue;
+        }
+        // Verified checks but open criteria: ask for evidence instead of re-running.
+        if verified_after_edit && !acceptance_ok {
+            *rounds += 1;
+            let list: Vec<String> = acceptance_open
+                .iter()
+                .enumerate()
+                .map(|(i, c)| format!("{}. {c}", i + 1))
+                .collect();
+            self.inject(
+                format!(
+                    "<harness-verification round=\"{}/{max}\">\nChecks pass, but these acceptance criteria have no evidence yet:\n{}\nVerify each one (run the command that shows it) and record it with plan {{criterion: {{index, status, evidence}}}}, or explain why it cannot be verified.\n</harness-verification>",
+                    *rounds,
+                    list.join("\n")
+                ),
+                messages,
+                new_messages,
+                h,
+            );
+            let _ = h.events.send(AgentEvent::Verification {
+                status: CompletionStatus::Unverified,
+                round: *rounds,
+                summary: "acceptance criteria open".into(),
+            });
+            return GateStep::Continue;
+        }
+        *rounds += 1;
+        let call = ToolCall {
+            id: format!("verify-auto-{}", uuid::Uuid::new_v4().simple()),
+            name: "verify".into(),
+            arguments: json!({}),
+        };
+        let result = self.run_one(&call, h).await;
+        let verdict = result
+            .details
+            .as_ref()
+            .and_then(|d| d.get("verdict"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let report = result.text();
+        let first = report.lines().next().unwrap_or("").to_string();
+        match verdict.as_str() {
+            "pass" => {
+                if acceptance_ok {
+                    return done(CompletionStatus::Verified, *rounds, first);
+                }
+                if *rounds >= max {
+                    return done(
+                        CompletionStatus::Unverified,
+                        *rounds,
+                        "checks pass; acceptance criteria still open".into(),
+                    );
+                }
+                self.inject(
+                    format!(
+                        "<harness-verification round=\"{}/{max}\">\n{report}\n\nThe checks pass, but the acceptance criteria above are not verified. Verify each one and record it with plan {{criterion: {{index, status, evidence}}}}, or explain why it cannot be verified.\n</harness-verification>",
+                        *rounds
+                    ),
+                    messages,
+                    new_messages,
+                    h,
+                );
+                let _ = h.events.send(AgentEvent::Verification {
+                    status: CompletionStatus::Unverified,
+                    round: *rounds,
+                    summary: first,
+                });
+                GateStep::Continue
+            }
+            "fail" => {
+                if *rounds >= max {
+                    return done(CompletionStatus::Failed, *rounds, first);
+                }
+                self.inject(
+                    format!(
+                        "<harness-verification round=\"{}/{max}\">\n{report}\n\nThe change is not done: fix the failures above with the smallest change that addresses their cause (do not weaken or delete tests), then finish. The harness verifies again when you stop.\n</harness-verification>",
+                        *rounds
+                    ),
+                    messages,
+                    new_messages,
+                    h,
+                );
+                let _ = h.events.send(AgentEvent::Verification {
+                    status: CompletionStatus::Repairing,
+                    round: *rounds,
+                    summary: first,
+                });
+                GateStep::Continue
+            }
+            "unverifiable" | "none" => done(
+                CompletionStatus::Unverifiable,
+                *rounds,
+                if first.is_empty() {
+                    "nothing to check".into()
+                } else {
+                    first
+                },
+            ),
+            _ => done(
+                CompletionStatus::NotChecked,
+                *rounds,
+                report
+                    .lines()
+                    .next()
+                    .unwrap_or("verification did not run")
+                    .to_string(),
+            ),
+        }
     }
 
     /// The messages for the next request after observation masking.
@@ -921,7 +1251,12 @@ impl Agent {
         let emit = |e: AgentEvent| {
             let _ = h.events.send(e);
         };
-        let Some(tool) = self.find_tool(&call.name).cloned() else {
+        let tool = self.find_tool(&call.name).cloned().or_else(|| {
+            // The completion gate verifies even when --tools left verify out.
+            (call.name == "verify" && call.id.starts_with("verify-auto-"))
+                .then(|| Arc::new(crate::tools::verify::VerifyTool) as Arc<dyn Tool>)
+        });
+        let Some(tool) = tool else {
             let names: Vec<&str> = self.tools.iter().map(|t| t.name()).collect();
             let r = to_result(
                 call,

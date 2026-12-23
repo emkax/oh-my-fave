@@ -382,24 +382,41 @@ impl CheckRun {
     }
 }
 
-/// Runs a check from argv in `root/check.dir`, killing it on timeout or abort.
-pub async fn run_check(
+/// Output of one argv run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RawRun {
+    pub exit_code: Option<i32>,
+    pub timed_out: bool,
+    pub aborted: bool,
+    /// stdout then stderr.
+    pub text: String,
+    pub duration_ms: u128,
+    /// Set when the program could not be started.
+    pub spawn_error: Option<String>,
+}
+
+/// Runs `program args` in `root/dir` without a shell: stdin closed, colors
+/// off, secrets removed, own process group, killed on timeout or abort.
+pub async fn run_argv(
     root: &Path,
-    c: &Check,
+    program: &str,
+    args: &[String],
+    dir: &str,
+    timeout_secs: u64,
     secret_env: &[String],
     abort: &AbortSignal,
-) -> CheckRun {
+) -> RawRun {
     let started = Instant::now();
-    let dir = root.join(&c.dir);
-    let mut cmd = tokio::process::Command::new(&c.program);
-    cmd.args(&c.args)
-        .current_dir(&dir)
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.args(args)
+        .current_dir(root.join(dir))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .env("NO_COLOR", "1")
         .env("CARGO_TERM_COLOR", "never")
         .env("FORCE_COLOR", "0")
+        .env("CI", "1")
         .kill_on_drop(true);
     for n in secret_env {
         cmd.env_remove(n);
@@ -409,20 +426,20 @@ pub async fn run_check(
     let child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
-            return CheckRun {
-                check: c.clone(),
+            return RawRun {
                 exit_code: None,
                 timed_out: false,
+                aborted: false,
+                text: String::new(),
                 duration_ms: 0,
-                diagnostics: Vec::new(),
-                tail: format!("cannot start {}: {e}", c.program),
+                spawn_error: Some(format!("cannot start {program}: {e}")),
             };
         }
     };
     let pid = child.id();
     let fut = child.wait_with_output();
     let (output, timed_out) = tokio::select! {
-        r = tokio::time::timeout(Duration::from_secs(c.timeout_secs), fut) => match r {
+        r = tokio::time::timeout(Duration::from_secs(timeout_secs.max(1)), fut) => match r {
             Ok(o) => (o.ok(), false),
             Err(_) => (None, true),
         },
@@ -433,7 +450,7 @@ pub async fn run_check(
     {
         crate::tools::bash::kill_group(pid);
     }
-    let (text, code) = match &output {
+    let (text, exit_code) = match &output {
         Some(o) => (
             format!(
                 "{}\n{}",
@@ -444,26 +461,66 @@ pub async fn run_check(
         ),
         None => (String::new(), None),
     };
-    let diagnostics = parse(c.parser, &text, &c.dir);
-    let tail = if diagnostics.is_empty() && code != Some(0) {
-        let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-        lines[lines.len().saturating_sub(15)..].join("\n")
+    RawRun {
+        exit_code,
+        timed_out,
+        aborted: abort.is_aborted(),
+        text,
+        duration_ms: started.elapsed().as_millis(),
+        spawn_error: None,
+    }
+}
+
+/// Last non-empty lines of a text.
+pub fn tail_lines(text: &str, n: usize) -> String {
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    lines[lines.len().saturating_sub(n)..].join("\n")
+}
+
+/// Runs a check from argv in `root/check.dir`, killing it on timeout or abort.
+pub async fn run_check(
+    root: &Path,
+    c: &Check,
+    secret_env: &[String],
+    abort: &AbortSignal,
+) -> CheckRun {
+    let r = run_argv(
+        root,
+        &c.program,
+        &c.args,
+        &c.dir,
+        c.timeout_secs,
+        secret_env,
+        abort,
+    )
+    .await;
+    if let Some(e) = r.spawn_error {
+        return CheckRun {
+            check: c.clone(),
+            exit_code: None,
+            timed_out: false,
+            duration_ms: 0,
+            diagnostics: Vec::new(),
+            tail: e,
+        };
+    }
+    let diagnostics = parse(c.parser, &r.text, &c.dir);
+    let tail = if r.timed_out {
+        format!("timed out after {} s", c.timeout_secs)
+    } else if r.aborted {
+        "aborted".into()
+    } else if diagnostics.is_empty() && r.exit_code != Some(0) {
+        tail_lines(&r.text, 15)
     } else {
         String::new()
     };
     CheckRun {
         check: c.clone(),
-        exit_code: code,
-        timed_out,
-        duration_ms: started.elapsed().as_millis(),
+        exit_code: r.exit_code,
+        timed_out: r.timed_out,
+        duration_ms: r.duration_ms,
         diagnostics,
-        tail: if timed_out {
-            format!("timed out after {} s", c.timeout_secs)
-        } else if abort.is_aborted() {
-            "aborted".into()
-        } else {
-            tail
-        },
+        tail,
     }
 }
 

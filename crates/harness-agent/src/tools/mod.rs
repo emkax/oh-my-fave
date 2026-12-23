@@ -18,6 +18,7 @@ pub mod read;
 pub mod search;
 pub mod task;
 pub mod todo;
+pub mod verify;
 pub mod web;
 pub mod write;
 
@@ -150,6 +151,9 @@ pub struct ToolContext {
     pub observations: Arc<Mutex<crate::budget::ObservationStore>>,
     /// Token budget for what is sent to the model.
     pub context: Arc<crate::budget::ContextSettings>,
+    /// Verification before completion. Off by default for a bare
+    /// context; the runtime turns it on from settings.
+    pub verify: Arc<crate::verify::VerifySettings>,
     /// AGENTS.md / CLAUDE.md files already in the model's context, so a
     /// nested guide is added to a tool result only the first time.
     pub guides_seen: Arc<Mutex<crate::repo::notes::GuideTracker>>,
@@ -195,6 +199,10 @@ impl ToolContext {
             task: Arc::new(Mutex::new(crate::state::TaskState::default())),
             observations: crate::budget::ObservationStore::new(),
             context: Arc::new(crate::budget::ContextSettings::default()),
+            verify: Arc::new(crate::verify::VerifySettings {
+                gate: false,
+                ..Default::default()
+            }),
             guides_seen: Arc::new(Mutex::new(crate::repo::notes::GuideTracker::default())),
             cwd,
         }
@@ -381,6 +389,7 @@ pub fn builtin_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(patch::ApplyPatchTool),
         Arc::new(bash::BashTool),
         Arc::new(diagnostics::DiagnosticsTool),
+        Arc::new(verify::VerifyTool),
         Arc::new(git::GitTool),
         Arc::new(jobs::JobsTool),
         Arc::new(grep::GrepTool),

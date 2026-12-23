@@ -138,6 +138,13 @@ pub struct TaskState {
     /// Number of successful file changes, in order (for "edits since last check").
     pub edit_count: usize,
     pub turn: u32,
+    /// Tests that failed before any change (from runs before the first
+    /// edit, or a baseline run on HEAD).
+    pub baseline_failures: BTreeSet<String>,
+    /// A baseline exists, so other failures are regressions.
+    pub baseline_known: bool,
+    /// Failing tests from the latest run.
+    pub last_failures: Vec<String>,
 }
 
 /// Recognizes a test runner command.
@@ -293,6 +300,18 @@ impl TaskState {
         if self.errors.len() > MAX_ERRORS {
             let cut = self.errors.len() - MAX_ERRORS;
             self.errors.drain(..cut);
+        }
+    }
+
+    /// Records failing test names from a run. Before the first edit they
+    /// form the baseline.
+    pub fn record_failures(&mut self, failures: &[String], baseline: bool) {
+        if baseline || self.edit_count == 0 {
+            self.baseline_known = true;
+            self.baseline_failures.extend(failures.iter().cloned());
+        }
+        if !baseline {
+            self.last_failures = failures.to_vec();
         }
     }
 

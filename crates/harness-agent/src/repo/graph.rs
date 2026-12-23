@@ -51,6 +51,8 @@ fn join(dir: &str, rest: &str) -> String {
 }
 
 struct RustCrate {
+    /// Folder of the crate's Cargo.toml (relative to the root).
+    dir: String,
     /// Folder of the crate's `src` (relative to the root).
     src: String,
     /// Crate name with `-` replaced by `_`.
@@ -93,6 +95,7 @@ impl<'a> Resolver<'a> {
             {
                 let dir = dir_of(&f.rel);
                 crates.push(RustCrate {
+                    dir: dir.to_string(),
                     src: join(dir, "src"),
                     ident: pkg.replace('-', "_"),
                 });
@@ -163,18 +166,22 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// The crate a file belongs to: its `src`, or its `tests`, `benches`,
+    /// `examples` and build script (which see the crate's library by name).
     fn rust_crate_of(&self, rel: &str) -> Option<&RustCrate> {
         self.crates
             .iter()
-            .find(|c| rel.starts_with(&format!("{}/", c.src)))
+            .filter(|c| c.dir.is_empty() || rel.starts_with(&format!("{}/", c.dir)))
+            .max_by_key(|c| c.dir.len())
     }
 
     /// Module path of a Rust file inside its crate: `src/tools/bash.rs` → [tools, bash].
     fn rust_module(&self, rel: &str, krate: &RustCrate) -> Vec<String> {
-        let inner = rel
-            .strip_prefix(&format!("{}/", krate.src))
-            .unwrap_or(rel)
-            .trim_end_matches(".rs");
+        let Some(inner) = rel.strip_prefix(&format!("{}/", krate.src)) else {
+            // Integration tests, benches and examples are crate roots of their own.
+            return Vec::new();
+        };
+        let inner = inner.trim_end_matches(".rs");
         let mut segs: Vec<String> = inner.split('/').map(String::from).collect();
         if matches!(
             segs.last().map(String::as_str),
@@ -655,6 +662,10 @@ mod tests {
                 "core/src/tools/bash.rs",
                 "use super::super::gate::check;\npub fn run() { crate::gate::check(); }\n",
             ),
+            (
+                "core/tests/flow.rs",
+                "use my_core::gate::check;\n#[test] fn t() { check(); }\n",
+            ),
             ("app/Cargo.toml", "[package]\nname = \"app\"\n"),
             (
                 "app/src/main.rs",
@@ -697,6 +708,11 @@ mod tests {
             ["core/src/gate.rs", "core/src/tools/mod.rs"]
         );
         assert_eq!(deps_of(&idx, "app/src/main.rs"), ["core/src/gate.rs"]);
+        assert_eq!(
+            deps_of(&idx, "core/tests/flow.rs"),
+            ["core/src/gate.rs"],
+            "integration tests see the crate by name"
+        );
         let main = idx.file_index("app/src/main.rs").unwrap();
         assert_eq!(idx.graph.externals[main], ["serde"]);
         assert_eq!(

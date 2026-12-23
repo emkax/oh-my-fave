@@ -104,7 +104,7 @@ const GUIDELINES: &str = "Guidelines:
 - Use search, read, grep, find and ls to explore; do not use cat, grep or find in bash for that.
 - Read a file before editing it. Use edit for targeted changes (copy oldText exactly, including indentation) and write only for new files or full rewrites.
 - Keep changes minimal and scoped to the request. Do not reformat unrelated code or add features nobody asked for.
-- After changes, run diagnostics on the files you changed, then the tests that cover them, and fix what you broke.
+- After changes, run diagnostics on the files you changed, then verify (it runs the tests that cover the change and the full suite) and fix what you broke. When you finish after changing files, the harness runs verify itself and sends failures back to you; you are done only when it passes.
 - For tasks with three or more steps, keep a todo list with the todo tool and update it as you go.
 - A tool call that is denied or declined is final: do not retry it; choose another approach or ask the user.
 - Never read or print secrets (.env files, keys, tokens) and never commit, push, publish or deploy unless the user explicitly asks.

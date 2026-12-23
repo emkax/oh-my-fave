@@ -806,6 +806,32 @@ impl App {
                 }
             }
             AgentEvent::AgentSettled { .. } => self.running = false,
+            AgentEvent::Verification {
+                status,
+                round,
+                summary,
+            } => {
+                use crate::agent::CompletionStatus as S;
+                let level = match status {
+                    S::Verified | S::NoChanges => NoticeLevel::Info,
+                    S::Failed => NoticeLevel::Error,
+                    _ => NoticeLevel::Warn,
+                };
+                if status != S::NoChanges {
+                    let r = if round > 0 {
+                        format!(" (round {round})")
+                    } else {
+                        String::new()
+                    };
+                    self.notice(
+                        level,
+                        format!(
+                            "Verification {}{r}: {summary}",
+                            status.as_str().replace('_', " ")
+                        ),
+                    );
+                }
+            }
         }
     }
 

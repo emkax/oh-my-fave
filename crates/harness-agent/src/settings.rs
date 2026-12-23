@@ -138,6 +138,8 @@ pub struct Settings {
     pub engine: crate::tools::engine::EngineSettings,
     /// Token budget: observation masking, dedupe, task-state recitation.
     pub context: crate::budget::ContextSettings,
+    /// Verify changes before a run may finish.
+    pub verify: crate::verify::VerifySettings,
 }
 
 impl Default for Settings {
@@ -160,6 +162,7 @@ impl Default for Settings {
             tools: crate::tools::loading::LoadingSettings::default(),
             engine: crate::tools::engine::EngineSettings::default(),
             context: crate::budget::ContextSettings::default(),
+            verify: crate::verify::VerifySettings::default(),
         }
     }
 }

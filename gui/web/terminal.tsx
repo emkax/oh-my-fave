@@ -1,9 +1,10 @@
 // xterm.js view bound to a server-side PTY over the WebSocket.
 //
-// The palette matches the Rust TUIs (crates/harness-agent/src/tui/theme.rs and
-// crates/harness-cli/src/tui/theme.rs): the TUIs draw with these exact RGB
-// values when TERM_PROGRAM=OhMyFAVE, and the ANSI slots below make plain
-// shells and 16-color programs look like part of the same product.
+// The surface (background, cursor, selection) follows the FAVE GUI palette in
+// styles.css. The 16 ANSI slots keep their usual meaning (red is an error,
+// green is success) so shells and CLIs stay readable. The Rust TUIs draw their
+// own truecolor palette (crates/*/src/tui/theme.rs) on top of this background;
+// those files are unchanged by the GUI.
 
 import { signal } from '@preact/signals';
 import { FitAddon } from '@xterm/addon-fit';
@@ -15,34 +16,34 @@ import { socket } from './socket.ts';
 import { terminalFontSize } from './state.ts';
 import { copyText } from './ui.tsx';
 
-export const TERMINAL_BG = '#15161e';
+export const TERMINAL_BG = '#0e0e0f';
 
 export const TERMINAL_THEME: ITheme = {
   background: TERMINAL_BG,
-  foreground: '#c0caf5',
-  cursor: '#7aa2f7',
+  foreground: '#c9d1e3',
+  cursor: '#ed8747',
   cursorAccent: TERMINAL_BG,
-  selectionBackground: '#2f3b5c',
-  selectionInactiveBackground: '#2f3b5c99',
-  scrollbarSliderBackground: '#c0caf514',
-  scrollbarSliderHoverBackground: '#c0caf526',
-  scrollbarSliderActiveBackground: '#c0caf533',
-  black: '#1f2335',
-  red: '#f7768e',
-  green: '#9ece6a',
-  yellow: '#e0af68',
-  blue: '#7aa2f7',
-  magenta: '#bb9af7',
-  cyan: '#7dcfff',
-  white: '#a9b1d6',
-  brightBlack: '#565f89',
-  brightRed: '#ff899d',
-  brightGreen: '#b9f27c',
-  brightYellow: '#ffc777',
-  brightBlue: '#8db0ff',
-  brightMagenta: '#c7a9ff',
-  brightCyan: '#a4daff',
-  brightWhite: '#c0caf5',
+  selectionBackground: '#ed874755',
+  selectionInactiveBackground: '#ed874733',
+  scrollbarSliderBackground: '#ffffff14',
+  scrollbarSliderHoverBackground: '#ffffff26',
+  scrollbarSliderActiveBackground: '#ffffff33',
+  black: '#1d1d1d',
+  red: '#f87171',
+  green: '#4ade80',
+  yellow: '#fbbf24',
+  blue: '#60a5fa',
+  magenta: '#c084fc',
+  cyan: '#22d3ee',
+  white: '#c9d1e3',
+  brightBlack: '#6c7793',
+  brightRed: '#fca5a5',
+  brightGreen: '#86efac',
+  brightYellow: '#fcd34d',
+  brightBlue: '#93c5fd',
+  brightMagenta: '#d8b4fe',
+  brightCyan: '#67e8f9',
+  brightWhite: '#f5f5f5',
 };
 
 export const TERMINAL_FONT = "'JetBrains Mono', 'Cascadia Code', 'Fira Code', Menlo, Consolas, 'DejaVu Sans Mono', monospace";

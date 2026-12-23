@@ -35,7 +35,7 @@ app.whenReady().then(async () => {
   mkdirSync(outDir, { recursive: true });
   const steps = JSON.parse(readFileSync(stepsFile, 'utf8'));
   const { child, url } = await startServer();
-  const win = new BrowserWindow({ width: 1600, height: 960, show: true, backgroundColor: '#0f1115', webPreferences: { contextIsolation: true, sandbox: true } });
+  const win = new BrowserWindow({ width: 1600, height: 960, show: true, backgroundColor: '#0c0c0c', webPreferences: { contextIsolation: true, sandbox: true } });
   const logs = [];
   win.webContents.on('console-message', (e) => logs.push(`[${e.level}] ${e.message}`));
   win.webContents.on('render-process-gone', (_e, d) => logs.push(`renderer gone: ${d.reason}`));

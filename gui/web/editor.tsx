@@ -363,7 +363,10 @@ function Watermark(): JSX.Element {
     <div class="watermark">
       <div class="watermark-logo">
         <img src="/favicon.svg" alt="" width="72" height="72" />
-        <div>OhMyFAVE</div>
+        <div class="brand" style={{ fontSize: '22px' }}>
+          <span class="brand-oh">OhMy</span>
+          <span class="brand-fave">FAVE</span>
+        </div>
       </div>
       <dl>
         {keys.map(([label, key]) => (

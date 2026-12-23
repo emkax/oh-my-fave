@@ -59,7 +59,7 @@ function TicketDetail({ t }: { t: PlanTicket }): JSX.Element {
         <strong>{t.title}</strong>
         <RoleChip role={t.role} />
         <span class="tag">{t.priority}</span>
-        <StateBadge state={t.status} />
+        <StateBadge state={t.status} kind="ticket" />
       </div>
       <div class="muted">{t.description}</div>
       <div class="grid-2">
@@ -155,7 +155,7 @@ function PlanDetail({ planId, revision, plans }: { planId: string; revision: num
         <div class="row gap wrap">
           <strong class="big">{plan.plan_id}</strong>
           <span class="tag">rev {plan.revision}</span>
-          <StateBadge state={plan.status} />
+          <StateBadge state={plan.status} kind="plan" />
           <span class="muted small">created {timeAgo(plan.created_at)}</span>
         </div>
         <div class="row gap muted small">
@@ -203,6 +203,7 @@ function PlanDetail({ planId, revision, plans }: { planId: string; revision: num
             nodes={tickets.map((t) => ({ id: t.id, label: t.title, role: t.role, status: t.status, sub: t.priority, deps: t.dependencies }))}
             selected={ticket}
             onSelect={(id) => setTicket(id === ticket ? null : id)}
+            statusKind="ticket"
           />
           {selectedTicket ? <TicketDetail t={selectedTicket} /> : <div class="muted small">Click a ticket to see its scope and verification.</div>}
         </>
@@ -313,7 +314,7 @@ export function PlansView(): JSX.Element {
                   <strong class="ellipsis">{p.planId}</strong>
                   <span class="muted small">rev {p.revision}</span>
                   <span class="grow" />
-                  <StateBadge state={p.status} />
+                  <StateBadge state={p.status} kind="plan" />
                 </div>
                 <div class="row gap muted small">
                   <span>{p.ticketCount} tickets</span>
@@ -552,7 +553,7 @@ export function GithubView(): JSX.Element {
                     <td>{String(o.ticket_id)}</td>
                     <td>{String(o.kind)}</td>
                     <td>
-                      <StateBadge state={String(o.status)} />
+                      <StateBadge state={String(o.status)} kind="outbox" />
                     </td>
                     <td>{o.last_error ? String(o.last_error) : timeAgo(String(o.updated_at))}</td>
                   </tr>

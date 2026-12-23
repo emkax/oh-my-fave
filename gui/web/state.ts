@@ -10,27 +10,19 @@ export type PanelTab = 'terminal' | 'output' | 'problems';
 export type ManagerView =
   | 'inbox'
   | 'agents'
+  | 'map'
   | 'workflows'
   | 'runs'
   | 'plans'
   | 'templates'
   | 'approvals'
+  | 'skills'
   | 'context'
   | 'github'
   | 'health'
   | 'start';
 
-export const ROLE_INFO: Record<string, { label: string; short: string; color: string; summary: string }> = {
-  'project-manager': { label: 'Project Manager', short: 'PM', color: '#c586c0', summary: 'Turns requests in to-create/ into requirements, contracts and a ticket DAG.' },
-  'back-end': { label: 'Back-end', short: 'BE', color: '#4fc1ff', summary: 'Implements approved backend tickets inside server write scopes.' },
-  'front-end': { label: 'Front-end', short: 'FE', color: '#4ec9b0', summary: 'Implements approved UI tickets with accessibility and typed contracts.' },
-  testing: { label: 'Testing', short: 'QA', color: '#dcdcaa', summary: 'Independently verifies the exact integrated commit against acceptance criteria.' },
-  'god-mode': { label: 'God Mode', short: 'GM', color: '#f48771', summary: 'Coordinates specialists. Cannot grant itself extra permissions.' },
-  reviewer: { label: 'Reviewer', short: 'RV', color: '#b5cea8', summary: 'Read-only code review with findings.' },
-  security: { label: 'Security', short: 'SE', color: '#d7ba7d', summary: 'Read-only security audit.' },
-  devops: { label: 'DevOps', short: 'DO', color: '#9cdcfe', summary: 'Release previews. Never deploys to production automatically.' },
-};
-export const ROLES = Object.keys(ROLE_INFO);
+export { ROLE_INFO, ROLES } from './roles.ts';
 
 function stored<T>(key: string, fallback: T) {
   let initial = fallback;
@@ -72,6 +64,12 @@ export const selectedWorkflowRun = signal<string | null>(null);
 export const selectedRun = signal<string | null>(null);
 export const workflowsTab = signal<'runs' | 'catalog'>('runs');
 export const launcherCommand = signal<string | null>(null);
+/** Skill selected in the Skills view (also set by the Agent Map and palette). */
+export const selectedSkill = signal<string | null>(null);
+/** Node selected in the Agent Map, as "<kind>:<id>". */
+export const selectedMapNode = signal<string | null>(null);
+export const mapLayers = stored('mapLayers', { skills: true, workflows: false, servers: false });
+export const mapAutoRotate = stored<boolean | null>('mapAutoRotate', null);
 
 // --- Server status --------------------------------------------------------------------
 export interface Status {

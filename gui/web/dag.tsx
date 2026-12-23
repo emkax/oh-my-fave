@@ -3,7 +3,7 @@
 
 import type { JSX } from 'preact';
 import { ROLE_INFO } from './state.ts';
-import { humanize, stateTone } from './ui.tsx';
+import { statusInfo, TONE_HEX as TONE_COLOR, type StatusKind, type Tone } from './status.ts';
 
 export interface DagNode {
   id: string;
@@ -20,7 +20,7 @@ const GX = 56;
 const GY = 14;
 const PAD = 12;
 
-const TONE_COLOR: Record<string, string> = { ok: '#73c991', run: '#7aa2f7', wait: '#e0af68', bad: '#f7768e', off: '#6b7280', idle: '#6b7280' };
+const NEUTRAL = '#3a3a3a';
 
 /** Longest-path depth for each node; cycles (which the control plane rejects) are cut. */
 export function layout(nodes: DagNode[]): Map<string, { col: number; row: number }> {
@@ -54,7 +54,70 @@ function clip(s: string, max: number): string {
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }
 
-export function Dag({ nodes, onSelect, selected }: { nodes: DagNode[]; onSelect?: (id: string) => void; selected?: string | null }): JSX.Element {
+/**
+ * Small status glyph drawn in SVG. The shape carries the meaning so it still
+ * reads in grayscale: check = done, filled dot = working, dashed ring = queued,
+ * ring with dot = needs you, bars = paused, slashed ring = blocked, x = failed,
+ * filled square = cancelled/skipped, empty ring = not started.
+ */
+export function StatusMark({ tone, color, x, y }: { tone: Tone; color: string; x: number; y: number }): JSX.Element {
+  const r = 6;
+  const sw = 1.8;
+  return (
+    <g transform={`translate(${x} ${y})`} aria-hidden="true">
+      {tone === 'ok' ? (
+        <>
+          <circle r={r} fill={color} />
+          <path d="M -3 0 L -0.8 2.4 L 3.2 -2.4" fill="none" stroke="#0c0c0c" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+        </>
+      ) : tone === 'active' ? (
+        <>
+          <circle r={r} fill="none" stroke={color} stroke-width={sw} stroke-opacity="0.45" />
+          <circle r={3} fill={color} />
+        </>
+      ) : tone === 'queued' ? (
+        <circle r={r} fill="none" stroke={color} stroke-width={sw} stroke-dasharray="2.4 2.2" />
+      ) : tone === 'attention' ? (
+        <>
+          <circle r={r} fill="none" stroke={color} stroke-width={sw} />
+          <circle r={2.2} fill={color} />
+        </>
+      ) : tone === 'paused' ? (
+        <>
+          <circle r={r} fill="none" stroke={color} stroke-width={sw} />
+          <path d="M -1.7 -2.6 V 2.6 M 1.7 -2.6 V 2.6" stroke={color} stroke-width="1.6" stroke-linecap="round" />
+        </>
+      ) : tone === 'blocked' ? (
+        <>
+          <circle r={r} fill="none" stroke={color} stroke-width={sw} />
+          <path d="M -4.2 4.2 L 4.2 -4.2" stroke={color} stroke-width={sw} />
+        </>
+      ) : tone === 'failed' ? (
+        <>
+          <circle r={r} fill={color} />
+          <path d="M -2.4 -2.4 L 2.4 2.4 M 2.4 -2.4 L -2.4 2.4" stroke="#0c0c0c" stroke-width="1.8" stroke-linecap="round" />
+        </>
+      ) : tone === 'off' ? (
+        <rect x={-4.5} y={-4.5} width={9} height={9} rx={2} fill={color} />
+      ) : (
+        <circle r={r} fill="none" stroke={color} stroke-width={sw} />
+      )}
+    </g>
+  );
+}
+
+export function Dag({
+  nodes,
+  onSelect,
+  selected,
+  statusKind,
+}: {
+  nodes: DagNode[];
+  onSelect?: (id: string) => void;
+  selected?: string | null;
+  /** Which state machine node statuses come from (ticket, stage...). */
+  statusKind?: StatusKind;
+}): JSX.Element {
   const pos = layout(nodes);
   const cols = Math.max(0, ...[...pos.values()].map((p) => p.col)) + 1;
   const rows = Math.max(0, ...[...pos.values()].map((p) => p.row)) + 1;
@@ -69,7 +132,7 @@ export function Dag({ nodes, onSelect, selected }: { nodes: DagNode[]; onSelect?
       <svg class="dag" width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Dependency graph">
         <defs>
           <marker id="dag-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-            <path d="M 0 0 L 10 5 L 0 10 z" fill="#4b5060" />
+            <path d="M 0 0 L 10 5 L 0 10 z" class="dag-arrow" />
           </marker>
         </defs>
         {nodes.flatMap((n) =>
@@ -88,7 +151,8 @@ export function Dag({ nodes, onSelect, selected }: { nodes: DagNode[]; onSelect?
         {nodes.map((n) => {
           const p = xy(n.id)!;
           const role = n.role ? ROLE_INFO[n.role] : undefined;
-          const tone = stateTone(n.status);
+          const s = n.status ? statusInfo(n.status, statusKind) : null;
+          const color = s ? TONE_COLOR[s.tone] : NEUTRAL;
           return (
             <g
               key={n.id}
@@ -96,22 +160,18 @@ export function Dag({ nodes, onSelect, selected }: { nodes: DagNode[]; onSelect?
               class={`dag-node ${selected === n.id ? 'selected' : ''} ${onSelect ? 'clickable' : ''}`}
               onClick={() => onSelect?.(n.id)}
             >
-              <title>{`${n.id}: ${n.label}${n.status ? ` (${humanize(n.status)})` : ''}`}</title>
-              <rect width={W} height={H} rx="8" class="dag-box" />
-              <rect width="4" height={H} rx="2" fill={role?.color ?? '#4b5060'} />
+              <title>{`${n.id}: ${n.label}${s ? ` (${s.label}: ${s.hint})` : ''}${role ? `. Role: ${role.label}` : ''}`}</title>
+              <rect width={W} height={H} rx="10" class="dag-box" />
+              <rect x="0" y="8" width="3" height={H - 16} rx="1.5" fill={role?.color ?? NEUTRAL} />
               <text x="14" y="20" class="dag-id">
                 {clip(n.id, 20)}
               </text>
-              {n.status ? (
-                <g transform={`translate(${W - 10} 14)`}>
-                  <circle r="5" fill={TONE_COLOR[tone] ?? '#6b7280'} />
-                </g>
-              ) : null}
+              {s ? <StatusMark tone={s.tone} color={color} x={W - 14} y={15} /> : null}
               <text x="14" y="37" class="dag-label">
                 {clip(n.label, 28)}
               </text>
               <text x="14" y="51" class="dag-sub">
-                {clip([role?.label ?? n.role, n.sub, n.status ? humanize(n.status) : null].filter(Boolean).join(' · '), 34)}
+                {clip([role?.label ?? n.role, n.sub, s ? s.label : null].filter(Boolean).join(' · '), 34)}
               </text>
             </g>
           );

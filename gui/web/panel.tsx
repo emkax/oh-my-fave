@@ -14,10 +14,12 @@ import {
   ROLE_INFO,
   selectedRole,
   showManager,
+  status,
   terminalFontSize,
   type PanelTab,
 } from './state.ts';
 import { clearTerminal, copyTerminal, FONT_MAX, FONT_MIN, focusTerminal, TerminalView, terminalMeta, zoomTerminals } from './terminal.tsx';
+import { sessionState, statusInfo } from './status.ts';
 import { copyText, Icon, RoleChip, timeAgo, useApi } from './ui.tsx';
 
 export function useTerminals(): TerminalInfo[] {
@@ -48,28 +50,31 @@ export function terminalLabel(t: TerminalInfo): string {
   return t.title;
 }
 
-export function roleColor(t: TerminalInfo): string {
-  return (t.role && ROLE_INFO[t.role]?.color) || (t.kind === 'shell' ? '#8b93b8' : '#7aa2f7');
+/**
+ * Which runtime an agent terminal will start, using the same rule as
+ * server/terminals.ts: the native agent when the backend is not "pi" and the
+ * ohmyfave-agent binary was found, otherwise the TUI launcher with guarded Pi.
+ */
+export function agentBackendLabel(): string {
+  const st = status.value;
+  return st?.settings.agentBackend !== 'pi' && Boolean(st?.nativeAgentFound) ? 'native Rust agent' : 'guarded Pi agent';
 }
 
-type TermStatus = 'live' | 'activity' | 'done' | 'failed';
+export function roleColor(t: TerminalInfo): string {
+  return (t.role && ROLE_INFO[t.role]?.color) || (t.kind === 'shell' ? '#9ba8c6' : '#ed8747');
+}
+
+type TermStatus = ReturnType<typeof sessionState>;
 
 function termStatus(t: TerminalInfo, unread: boolean): TermStatus {
-  if (t.exited) return t.exitCode === 0 ? 'done' : 'failed';
-  return unread ? 'activity' : 'live';
+  return sessionState(t, unread);
 }
-
-const STATUS_TEXT: Record<TermStatus, string> = {
-  live: 'Running',
-  activity: 'New output',
-  done: 'Exited',
-  failed: 'Failed',
-};
 
 function StatusDot({ t }: { t: TerminalInfo }): JSX.Element {
   const st = termStatus(t, terminalMeta.value[t.id]?.unread ?? false);
-  const label = t.exited ? `${STATUS_TEXT[st]} (exit ${t.exitCode})` : STATUS_TEXT[st];
-  return <span class={`term-dot ${st}`} role="img" aria-label={label} title={label} />;
+  const info = statusInfo(st, 'session');
+  const label = t.exited ? `${info.label} (exit ${t.exitCode})` : info.label;
+  return <span class={`term-dot ${st}`} role="img" aria-label={label} title={`${label}. ${info.hint}`} />;
 }
 
 /** One terminal tab: status dot, kind icon, label, role badge, close. */
@@ -295,8 +300,8 @@ export function Panel(): JSX.Element {
             </button>
             <button
               class="icon-btn"
-              title={`Launch guarded Pi agent (${ROLE_INFO[selectedRole.value]?.label ?? selectedRole.value})`}
-              aria-label="Launch guarded Pi agent"
+              title={`Launch ${agentBackendLabel()} (${ROLE_INFO[selectedRole.value]?.label ?? selectedRole.value})`}
+              aria-label={`Launch ${agentBackendLabel()}`}
               onClick={() => void newTerminal('agent', selectedRole.value)}
             >
               <Icon name="hubot" />

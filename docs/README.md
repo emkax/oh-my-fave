@@ -13,7 +13,7 @@ Architecture Decision Records (ADRs), operational guides, security threat model,
 
 ## Child Folders
 
-- `adr/` — Numbered Architecture Decision Records (`0001`–`0008`).
+- `adr/` — Numbered Architecture Decision Records (`0001`–`0009`).
 - [`architecture/`](architecture/README.md) — Folder structure blueprint and 8-role audit.
 - `runtime/` — Pi runtime specialization audit, benchmarks, and operator guide.
 - `workflows/` — Bundled engineering workflow catalog, audit, and benchmarks.

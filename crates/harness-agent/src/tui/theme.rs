@@ -162,7 +162,7 @@ pub fn tool_color(name: &str) -> Color {
     match name {
         "read" | "grep" | "find" | "ls" | "web_fetch" => t.cyan,
         "edit" | "write" | "apply_patch" => t.orange,
-        "bash" => t.accent2,
+        "bash" | "jobs" => t.accent2,
         "todo" => t.ok,
         _ => t.accent,
     }

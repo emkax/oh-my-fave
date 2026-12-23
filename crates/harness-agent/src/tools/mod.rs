@@ -5,6 +5,7 @@ pub mod bash;
 pub mod edit;
 pub mod find;
 pub mod grep;
+pub mod jobs;
 pub mod ls;
 pub mod patch;
 pub mod read;
@@ -124,6 +125,9 @@ pub struct ToolContext {
     pub extra_env: Arc<Vec<(String, String)>>,
     /// 0 for the main agent, 1 inside a subagent. Subagents cannot start subagents.
     pub depth: u8,
+    /// Background shell jobs, shared with subagents. Dropping the last
+    /// reference kills every job still running.
+    pub jobs: Arc<jobs::JobTable>,
 }
 
 /// Strips Windows extended-length verbatim prefixes (`\\?\` / `\\?\UNC\`) so canonical
@@ -159,6 +163,7 @@ impl ToolContext {
             default_timeout_secs: 120,
             extra_env: Arc::new(Vec::new()),
             depth: 0,
+            jobs: jobs::JobTable::new(),
         }
     }
 
@@ -334,6 +339,7 @@ pub fn builtin_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(edit::EditTool),
         Arc::new(patch::ApplyPatchTool),
         Arc::new(bash::BashTool),
+        Arc::new(jobs::JobsTool),
         Arc::new(grep::GrepTool),
         Arc::new(find::FindTool),
         Arc::new(ls::LsTool),

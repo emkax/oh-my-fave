@@ -512,3 +512,62 @@ async fn runtime_registers_task_lists_agents_and_respects_settings() {
     assert!(!rt4.system_prompt.contains("- task:"));
     let _ = std::fs::remove_dir_all(base);
 }
+
+#[tokio::test]
+async fn background_jobs_are_listed_and_stopped_by_new_session() {
+    let base = std::env::temp_dir().join(format!(
+        "ohmyfave-sub-jobs-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let cwd = base.join("project");
+    std::fs::create_dir_all(cwd.join(".git")).unwrap();
+    let cwd = std::fs::canonicalize(cwd).unwrap();
+    let marker = cwd.join("late.txt");
+    let script = json!([
+        {"toolCalls": [{"name": "bash", "arguments": {"command": "sleep 1; touch late.txt", "background": true}}]},
+        "started"
+    ]);
+    let provider = Arc::new(ScriptedProvider::from_json(&script.to_string()).unwrap());
+    let mut rt = Runtime::new(RuntimeOptions {
+        cwd: cwd.clone(),
+        agent_dir: Some(base.join("agent")),
+        model: Some("scripted/scripted".into()),
+        mode: Some(Mode::Yolo),
+        provider_override: Some(provider),
+        no_session: true,
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(
+        rt.system_prompt
+            .contains("- jobs: Manage background commands")
+    );
+    let (etx, _erx) = mpsc::unbounded_channel();
+    let (atx, _t) = auto_approver(Approval::Once);
+    let out = rt
+        .prompt(
+            vec![Content::text("start it")],
+            &etx,
+            &atx,
+            &AbortSignal::new(),
+        )
+        .await;
+    assert!(out.error.is_none(), "{:?}", out.error);
+    let CommandResult::Info(list) = rt.run_command("/jobs", &AbortSignal::new()).await.unwrap()
+    else {
+        panic!("expected info");
+    };
+    assert!(
+        list.contains("running") && list.contains("sleep 1; touch late.txt"),
+        "{list}"
+    );
+    rt.run_command("/new", &AbortSignal::new()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1600)).await;
+    assert!(!marker.exists(), "/new stopped the previous session's job");
+    let CommandResult::Info(list) = rt.run_command("/jobs", &AbortSignal::new()).await.unwrap()
+    else {
+        panic!("expected info");
+    };
+    assert_eq!(list, "No background jobs.");
+    let _ = std::fs::remove_dir_all(base);
+}

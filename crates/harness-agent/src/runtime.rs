@@ -146,10 +146,6 @@ pub const BUILTIN_COMMANDS: &[(&str, &str)] = &[
     ("model", "Show or switch the model: /model provider/id"),
     ("models", "List available models"),
     (
-        "agents",
-        "List subagents the model can start with the task tool",
-    ),
-    (
         "map",
         "Workspace folder map, audit, or scaffold: /map [depth|audit|scaffold [--apply]]",
     ),
@@ -184,6 +180,14 @@ pub const BUILTIN_COMMANDS: &[(&str, &str)] = &[
     ("session", "Show session file, tokens and cost"),
     ("todo", "Show the agent's todo list"),
     ("context", "Show loaded context files, skills and templates"),
+    (
+        "agents",
+        "List subagents the model can start with the task tool",
+    ),
+    (
+        "jobs",
+        "List background jobs, or /jobs kill <id> to stop one",
+    ),
     ("copy", "Print the last assistant reply"),
     ("clear", "Clear the screen (TUI)"),
     ("quit", "Exit"),
@@ -813,6 +817,9 @@ impl Runtime {
         if let Ok(mut t) = self.ctx.todos.lock() {
             t.clear();
         }
+        // A new conversation does not know about the old one's background
+        // jobs; dropping the table stops them.
+        self.ctx.jobs = crate::tools::jobs::JobTable::new();
         Ok(())
     }
 
@@ -907,6 +914,34 @@ impl Runtime {
                 ))
             }
             "agents" => info(self.agents_text()),
+            "jobs" => {
+                let mut parts = args.split_whitespace();
+                match (
+                    parts.next(),
+                    parts.next().and_then(|n| n.parse::<u32>().ok()),
+                ) {
+                    (Some("kill"), Some(id)) => self
+                        .ctx
+                        .jobs
+                        .kill(id)
+                        .map_or_else(|e| Err(AgentError::Invalid(e)), info),
+                    (Some("kill"), None) => info("Usage: /jobs kill <id>".into()),
+                    _ => {
+                        let list = self.ctx.jobs.list();
+                        if list.is_empty() {
+                            return info("No background jobs.".into());
+                        }
+                        let mut s = String::from("Background jobs:\n");
+                        for j in list {
+                            s.push_str(&format!(
+                                "  {:>3}  {:<22} {:>5}s  {}\n",
+                                j.id, j.state, j.seconds, j.command
+                            ));
+                        }
+                        info(s.trim_end().to_string())
+                    }
+                }
+            }
             "models" => {
                 let mut s = String::from("Models (use /model provider/id):\n");
                 for m in self.registry.models() {

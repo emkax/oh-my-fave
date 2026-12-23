@@ -25,6 +25,7 @@ pub mod provider;
 pub mod redact;
 pub mod repo;
 pub mod resources;
+pub mod router;
 pub mod rpc;
 pub mod runtime;
 pub mod session;

@@ -228,6 +228,17 @@ impl TaskTool {
         // Own task state and outputs: the subagent's objective is its prompt.
         ctx.task = Arc::new(Mutex::new(crate::state::TaskState::default()));
         ctx.observations = crate::budget::ObservationStore::new();
+        // Routing: explore is cheap retrieval, the reviewer avoids the
+        // author's model, a model named in the agent file is used as is.
+        ctx.route = crate::router::RouteScope {
+            class: match name.as_str() {
+                "explore" => Some(crate::router::TaskClass::Explore),
+                "reviewer" => Some(crate::router::TaskClass::Review),
+                _ => None,
+            },
+            pinned: def.model.is_some(),
+            author: Some(crate::router::spec_of(&parent.config.model)),
+        };
         // A fresh context window has seen only the system prompt's guides.
         ctx.guides_seen = Arc::new(Mutex::new(crate::repo::notes::GuideTracker::with_base(
             self.env.context_files.iter().map(|f| f.path.clone()),

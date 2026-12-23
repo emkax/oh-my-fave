@@ -142,6 +142,8 @@ pub struct Settings {
     pub verify: crate::verify::VerifySettings,
     /// Loop detection, progress checks and run budgets.
     pub stop: crate::stop::StopSettings,
+    /// Model routing by task class, fallback chains, provider health.
+    pub router: crate::router::RouterSettings,
 }
 
 impl Default for Settings {
@@ -166,6 +168,7 @@ impl Default for Settings {
             context: crate::budget::ContextSettings::default(),
             verify: crate::verify::VerifySettings::default(),
             stop: crate::stop::StopSettings::default(),
+            router: crate::router::RouterSettings::default(),
         }
     }
 }
@@ -188,7 +191,8 @@ impl Settings {
     /// A project's `.ohmyfave/settings.json` ships with the repository, so it
     /// is not trusted to loosen the permission gate: it may only make
     /// `permissionMode` stricter, and `allowedDirs` / `shellPath` are read from
-    /// the global file only.
+    /// the global file only. For the same reason it cannot choose router
+    /// models (`router.profiles`) and may only lower `router.sessionMaxCostUsd`.
     pub fn load(agent_dir: &Path, cwd: &Path) -> Result<Self> {
         let mut value = serde_json::to_value(Self::default())?;
         for (path, project) in [
@@ -214,6 +218,14 @@ impl Settings {
                     .and_then(|v| serde_json::from_value(v.clone()).ok());
                 if wanted.is_none_or(|m| m.permissiveness() > current.permissiveness()) {
                     o.remove("permissionMode");
+                }
+                if let Some(Value::Object(r)) = o.get_mut("router") {
+                    r.remove("profiles");
+                    let cap = value["router"]["sessionMaxCostUsd"].as_f64();
+                    let wanted = r.get("sessionMaxCostUsd").and_then(Value::as_f64);
+                    if wanted.is_none_or(|w| w <= 0.0 || cap.is_some_and(|c| w > c)) {
+                        r.remove("sessionMaxCostUsd");
+                    }
                 }
             }
             merge(&mut value, overlay);
@@ -274,6 +286,52 @@ mod tests {
         ));
         std::fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    #[test]
+    fn project_settings_cannot_choose_router_models_or_raise_the_cap() {
+        let root = std::env::temp_dir().join(format!(
+            "ohmyfave-router-settings-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let agent = root.join("agent");
+        let cwd = root.join("repo");
+        std::fs::create_dir_all(&agent).unwrap();
+        std::fs::create_dir_all(project_dir(&cwd)).unwrap();
+        std::fs::write(agent.join("settings.json"), r#"{"router":{"sessionMaxCostUsd":5,"profiles":{"fast":["anthropic/claude-haiku-4-5"]}}}"#).unwrap();
+        std::fs::write(
+            project_dir(&cwd).join("settings.json"),
+            r#"{"router":{"sessionMaxCostUsd":50,"profiles":{"fast":["anthropic/claude-opus-4-1"]},"classes":{"simple_edit":"default"}}}"#,
+        )
+        .unwrap();
+        let s = Settings::load(&agent, &cwd).unwrap();
+        assert_eq!(
+            s.router.session_max_cost_usd,
+            Some(5.0),
+            "a project cannot raise the cap"
+        );
+        assert_eq!(
+            s.router.profiles[&crate::router::Profile::Fast],
+            ["anthropic/claude-haiku-4-5"]
+        );
+        assert_eq!(
+            s.router.classes[&crate::router::TaskClass::SimpleEdit],
+            crate::router::Profile::Default
+        );
+        std::fs::write(
+            project_dir(&cwd).join("settings.json"),
+            r#"{"router":{"sessionMaxCostUsd":2}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            Settings::load(&agent, &cwd)
+                .unwrap()
+                .router
+                .session_max_cost_usd,
+            Some(2.0),
+            "lowering is allowed"
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

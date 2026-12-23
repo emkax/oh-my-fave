@@ -200,6 +200,10 @@ pub const BUILTIN_COMMANDS: &[(&str, &str)] = &[
         "undo",
         "Revert the agent's newest file change: /undo [list|force]",
     ),
+    (
+        "router",
+        "Model routing, fallbacks and provider health: /router [on|off|classify <text>]",
+    ),
     ("copy", "Print the last assistant reply"),
     ("clear", "Clear the screen (TUI)"),
     ("quit", "Exit"),
@@ -401,6 +405,12 @@ impl Runtime {
         ctx.context = Arc::new(settings.context.clone());
         ctx.verify = Arc::new(settings.verify.clone());
         ctx.stop = Arc::new(settings.stop.clone());
+        ctx.router = Arc::new(build_router(
+            &settings.router,
+            &registry,
+            &agent_dir,
+            opts.provider_override.clone(),
+        ));
         let mut rt = Self {
             settings,
             registry,
@@ -576,6 +586,16 @@ impl Runtime {
         }
         self.ctx.redactor = Arc::new(redactor);
         self.ctx.secret_env = Arc::new(secrets);
+        let override_provider = self.provider_override.then(|| self.provider.clone());
+        self.ctx.router = Arc::new(
+            build_router(
+                &self.settings.router,
+                &self.registry,
+                &self.agent_dir,
+                override_provider,
+            )
+            .with_state_of(&self.ctx.router),
+        );
 
         let canonical = switch_to_provider
             .and_then(|p| self.registry.canonical_provider_name(p).map(str::to_string));
@@ -649,9 +669,11 @@ impl Runtime {
         let guides = self.ctx.guides_seen.clone();
         let task = self.ctx.task.clone();
         let observations = self.ctx.observations.clone();
+        let router = self.ctx.router.clone();
         Some(Arc::new(
             move |messages: &[Message], model: &ModelInfo, abort: &AbortSignal| {
                 let provider = provider.clone();
+                let router = router.clone();
                 let settings = settings.clone();
                 let session = session.clone();
                 let guides = guides.clone();
@@ -664,8 +686,9 @@ impl Runtime {
                     if !should_compact(&messages, &model, &settings) {
                         return None;
                     }
-                    let mut c = compaction::compact(
-                        provider.as_ref(),
+                    let mut c = compact_routed(
+                        &router,
+                        &provider,
                         &model,
                         &messages,
                         settings.keep_recent_tokens,
@@ -885,8 +908,9 @@ impl Runtime {
             .keep_recent_tokens
             .min((context_tokens(&messages) / 3) as u32)
             .max(1000);
-        let Some(mut c) = compaction::compact(
-            self.provider.as_ref(),
+        let Some(mut c) = compact_routed(
+            &self.ctx.router,
+            &self.provider,
             &self.model,
             &messages,
             keep,
@@ -1053,6 +1077,38 @@ impl Runtime {
                 let r = crate::tools::verify::run_verification(&a, &self.ctx, abort, &|_| {}).await;
                 self.persist_task_state();
                 info(r.render())
+            }
+            "router" => {
+                let r = &self.ctx.router;
+                match args
+                    .split_once(char::is_whitespace)
+                    .map_or((args, ""), |(a, b)| (a, b.trim()))
+                {
+                    ("", _) => info(r.render(&self.model)),
+                    ("on", _) => {
+                        r.set_enabled(true);
+                        info("Model router on: requests are routed by task class.".into())
+                    }
+                    ("off", _) => {
+                        r.set_enabled(false);
+                        info(format!(
+                            "Model router off: every request uses {}.",
+                            crate::router::spec_of(&self.model)
+                        ))
+                    }
+                    ("classify", text) if !text.is_empty() => {
+                        let c = crate::router::classify(text);
+                        let p = r.settings().profile_for(c.class);
+                        info(format!(
+                            "{} → {} profile ({}): {}",
+                            c.class.as_str(),
+                            p.as_str(),
+                            r.chain(p, &self.model).0.join(" → "),
+                            c.reasons.join("; ")
+                        ))
+                    }
+                    _ => info("Usage: /router [on|off|classify <text>]".into()),
+                }
             }
             "undo" => {
                 if self.is_running {
@@ -1805,6 +1861,61 @@ fn record_compaction(
     Ok(())
 }
 
+/// Compaction through the router (`summarize` class: a small model when
+/// one is configured or derived), falling back along the chain and
+/// finally to the selected model.
+async fn compact_routed(
+    router: &Arc<crate::router::Router>,
+    provider: &Arc<dyn Provider>,
+    model: &ModelInfo,
+    messages: &[Message],
+    keep_recent_tokens: u32,
+    instructions: Option<&str>,
+    abort: &AbortSignal,
+) -> Result<Option<compaction::Compacted>> {
+    let scope = crate::router::RouteScope {
+        class: Some(crate::router::TaskClass::Summarize),
+        ..Default::default()
+    };
+    let route = router.route(&crate::router::RouteQuery {
+        class: crate::router::TaskClass::Summarize,
+        current: model,
+        current_provider: provider,
+        input_tokens: context_tokens(messages),
+        run_spent_usd: 0.0,
+        run_budget_usd: None,
+        escalate: 0,
+        scope: &scope,
+    })?;
+    let n = route.candidates.len();
+    for (i, c) in route.candidates.iter().enumerate() {
+        let started = std::time::Instant::now();
+        match compaction::compact(
+            c.provider.as_ref(),
+            &c.model,
+            messages,
+            keep_recent_tokens,
+            instructions,
+            abort,
+        )
+        .await
+        {
+            Ok(out) => {
+                let usage = out.as_ref().map(|o| o.usage).unwrap_or_default();
+                router.record_success(&c.model, started.elapsed(), &usage);
+                return Ok(out);
+            }
+            Err(e) => {
+                router.record_failure(&c.model, &e);
+                if i + 1 == n || abort.is_aborted() || !crate::router::fallback_worthy(&e) {
+                    return Err(e);
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
 fn build_provider(
     registry: &ModelRegistry,
     model: &ModelInfo,
@@ -1825,23 +1936,85 @@ fn build_provider(
     )
 }
 
+/// Models tried first, best first: the default model and the pool an
+/// independent review model is picked from.
+const PREFERRED_MODELS: &[&str] = &[
+    "anthropic/claude-sonnet-4-5",
+    "openai/gpt-5",
+    "openai-codex/gpt-5-codex",
+    "google/gemini-2.5-pro",
+    "opencode/claude-sonnet-4-5",
+    "commandcode/claude-sonnet-4-5",
+    "github-copilot/gpt-4.1",
+    "openrouter/anthropic/claude-sonnet-4.5",
+    "xai/grok-4",
+    "deepseek/deepseek-chat",
+    "groq/moonshotai/kimi-k2-instruct",
+    "mistral/codestral-latest",
+    "cerebras/qwen-3-coder-480b",
+];
+
+/// The model router for this session: models from connected providers
+/// only, built on demand. With a provider override (tests) every model
+/// is served by that provider.
+fn build_router(
+    settings: &crate::router::RouterSettings,
+    registry: &ModelRegistry,
+    agent_dir: &Path,
+    override_provider: Option<Arc<dyn Provider>>,
+) -> crate::router::Router {
+    use std::collections::HashMap;
+    let mut connected: HashMap<String, bool> = HashMap::new();
+    let mut is_connected = |m: &ModelInfo| -> bool {
+        *connected.entry(m.provider.clone()).or_insert_with(|| {
+            m.api == crate::model::Api::Scripted
+                || crate::auth::resolve_auth(registry, &m.provider, agent_dir)
+                    .source
+                    .is_connected()
+        })
+    };
+    let catalog: Vec<ModelInfo> = registry
+        .models()
+        .iter()
+        .filter(|m| is_connected(m))
+        .cloned()
+        .collect();
+    let review_pool: Vec<String> = PREFERRED_MODELS
+        .iter()
+        .filter_map(|s| registry.find(s).ok())
+        .filter(|m| is_connected(m))
+        .map(|m| crate::router::spec_of(&m))
+        .collect();
+    let ok: std::collections::HashSet<String> = connected
+        .into_iter()
+        .filter_map(|(p, c)| c.then_some(p))
+        .collect();
+    let reg = registry.clone();
+    let dir = agent_dir.to_path_buf();
+    let factory: crate::router::ModelFactory = Arc::new(move |spec: &str| {
+        let m = reg.find(spec)?;
+        if let Some(p) = &override_provider {
+            return Ok((m, p.clone()));
+        }
+        let connected = ok.contains(&m.provider)
+            || crate::auth::resolve_auth(&reg, &m.provider, &dir)
+                .source
+                .is_connected();
+        if !connected {
+            return Err(AgentError::Config(format!(
+                "no credentials for provider {} (/login {})",
+                m.provider, m.provider
+            )));
+        }
+        let p = build_provider(&reg, &m, &dir)?;
+        Ok((m, p))
+    });
+    crate::router::Router::new(settings.clone(), Some(factory), catalog, review_pool)
+}
+
 /// First model with an available key/OAuth token, else the offline scripted model.
 fn default_model(registry: &ModelRegistry, agent_dir: &Path) -> ModelInfo {
-    for spec in [
-        "anthropic/claude-sonnet-4-5",
-        "openai/gpt-5",
-        "openai-codex/gpt-5-codex",
-        "google/gemini-2.5-pro",
-        "opencode/claude-sonnet-4-5",
-        "commandcode/claude-sonnet-4-5",
-        "github-copilot/gpt-4.1",
-        "openrouter/anthropic/claude-sonnet-4.5",
-        "xai/grok-4",
-        "deepseek/deepseek-chat",
-        "groq/moonshotai/kimi-k2-instruct",
-        "mistral/codestral-latest",
-        "cerebras/qwen-3-coder-480b",
-    ] {
+    for spec in PREFERRED_MODELS.iter().copied() {
         if let Ok(m) = registry.find(spec)
             && resolve_api_key(registry, &m.provider, agent_dir).is_some()
         {

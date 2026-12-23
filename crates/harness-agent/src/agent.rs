@@ -356,6 +356,13 @@ pub struct RunHandles<'a> {
     pub abort: &'a AbortSignal,
 }
 
+/// What the router needs to know about the run for the next request.
+struct Routing {
+    class: crate::router::TaskClass,
+    escalate: u8,
+    run_spent_usd: f64,
+}
+
 /// Run-local state shared by the loop and its tool calls.
 struct RunCtx<'a> {
     h: RunHandles<'a>,
@@ -528,6 +535,20 @@ impl Agent {
                 .join("\n");
             st.seed_objective(&text);
         }
+        // Task class for routing: fixed by the caller, else from the prompt.
+        let class = self.ctx.route.class.unwrap_or_else(|| {
+            let text: String = prompt
+                .iter()
+                .filter_map(|c| match c {
+                    Content::Text { text } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            crate::router::classify(&text).class
+        });
+        let mut escalate = 0u8;
+        let mut last_model: Option<String> = None;
         let mut tool_turns = 0u32;
         // Plan drift already reported in this run.
         let mut drift_seen: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -601,7 +622,14 @@ impl Agent {
                 }
                 let request = self.request_view(&messages, &h);
                 let mut retries = 0u32;
-                let streamed = self.stream_with_retry(&request, &h.h, &mut retries).await;
+                let routing = Routing {
+                    class,
+                    escalate,
+                    run_spent_usd: usage.cost.total,
+                };
+                let streamed = self
+                    .stream_routed(&request, &h.h, &mut retries, &routing, &mut last_model)
+                    .await;
                 if let Ok(mut st) = h.stop.lock() {
                     st.record_retries(retries);
                 }
@@ -700,7 +728,10 @@ impl Agent {
                     .unwrap_or(crate::stop::TurnCheck::Continue);
                 match check {
                     crate::stop::TurnCheck::Continue => {}
-                    crate::stop::TurnCheck::Warn(w) => pending_warning = Some(w),
+                    crate::stop::TurnCheck::Warn(w) => {
+                        pending_warning = Some(w);
+                        escalate = (escalate + 1).min(2);
+                    }
                     crate::stop::TurnCheck::Halt(halt) => {
                         let msg = format!("stopped by the stop controller: {}", halt.detail);
                         emit(AgentEvent::Notice {
@@ -761,7 +792,16 @@ impl Agent {
                             )
                             .await
                         {
-                            GateStep::Continue => continue,
+                            GateStep::Continue => {
+                                let failed =
+                                    self.ctx.task.lock().is_ok_and(|t| {
+                                        t.last_check(None).is_some_and(|c| !c.passed)
+                                    });
+                                if failed {
+                                    escalate = (escalate + 1).min(2);
+                                }
+                                continue;
+                            }
                             GateStep::Done(c) => completion = Some(c),
                         }
                     }
@@ -858,27 +898,130 @@ impl Agent {
         }
     }
 
-    async fn stream_with_retry(
+    /// Streams one model request through the router: the chain is tried
+    /// in order, each model with retries for transient errors, and a
+    /// provider error moves to the next model.
+    async fn stream_routed(
         &self,
         messages: &[Message],
         h: &RunHandles<'_>,
         retries: &mut u32,
+        routing: &Routing,
+        last_model: &mut Option<String>,
     ) -> Result<AssistantMessage> {
         let specs = self.tool_specs();
-        let req = ProviderRequest {
-            model: &self.config.model,
-            system: &self.config.system_prompt,
-            messages,
-            tools: &specs,
-            thinking: self.config.thinking,
-            max_tokens: None,
-        };
+        let input_tokens = crate::types::estimate_tokens(messages)
+            + (self.config.system_prompt.len() as u64
+                + specs
+                    .iter()
+                    .map(|s| s.description.len() as u64 + s.parameters.to_string().len() as u64)
+                    .sum::<u64>())
+            .div_ceil(4);
+        let route = self.ctx.router.route(&crate::router::RouteQuery {
+            class: routing.class,
+            current: &self.config.model,
+            current_provider: &self.provider,
+            input_tokens,
+            run_spent_usd: routing.run_spent_usd,
+            run_budget_usd: self.ctx.stop.max_cost_usd,
+            escalate: routing.escalate,
+            scope: &self.ctx.route,
+        })?;
+        let d = &route.decision;
+        if last_model.as_deref() != Some(d.model.as_str()) {
+            if last_model.is_some() || d.model != crate::router::spec_of(&self.config.model) {
+                let _ = h.events.send(AgentEvent::Notice {
+                    level: "info",
+                    message: format!(
+                        "Model {} for {} ({} profile{}).",
+                        d.model,
+                        d.class.as_str(),
+                        d.profile.as_str(),
+                        d.reasons
+                            .iter()
+                            .find(|r| r.starts_with("escalated") || r.contains("budget"))
+                            .map(|r| format!(": {r}"))
+                            .unwrap_or_default()
+                    ),
+                });
+            }
+            *last_model = Some(d.model.clone());
+        }
+        let fallback = self.ctx.router.settings().fallback;
+        let n = route.candidates.len();
+        let mut last_err = None;
+        for (i, cand) in route.candidates.iter().enumerate() {
+            let last = i + 1 == n;
+            let max_retries = if last || !fallback {
+                self.config.retry.max_retries
+            } else {
+                self.config
+                    .retry
+                    .max_retries
+                    .min(self.ctx.router.settings().retries_before_fallback)
+            };
+            // Another model gets the thinking level only if it can reason.
+            let thinking = if cand.model.reasoning
+                || cand.spec() == crate::router::spec_of(&self.config.model)
+            {
+                self.config.thinking
+            } else {
+                ThinkingLevel::Off
+            };
+            let req = ProviderRequest {
+                model: &cand.model,
+                system: &self.config.system_prompt,
+                messages,
+                tools: &specs,
+                thinking,
+                max_tokens: None,
+            };
+            let started = std::time::Instant::now();
+            match self
+                .stream_with_retry(req, cand.provider.as_ref(), h, retries, max_retries)
+                .await
+            {
+                Ok(msg) => {
+                    self.ctx
+                        .router
+                        .record_success(&cand.model, started.elapsed(), &msg.usage);
+                    if i > 0 {
+                        *last_model = Some(cand.spec());
+                    }
+                    return Ok(msg);
+                }
+                Err(e) => {
+                    self.ctx.router.record_failure(&cand.model, &e);
+                    if last || h.abort.is_aborted() || !crate::router::fallback_worthy(&e) {
+                        return Err(e);
+                    }
+                    let next = route.candidates[i + 1].spec();
+                    let _ = h.events.send(AgentEvent::Notice {
+                        level: "warning",
+                        message: format!("{} failed ({e}); falling back to {next}.", cand.spec()),
+                    });
+                    *retries += 1;
+                    last_err = Some(e);
+                }
+            }
+        }
+        Err(last_err.unwrap_or_else(|| AgentError::Config("no model to route to".into())))
+    }
+
+    async fn stream_with_retry(
+        &self,
+        req: ProviderRequest<'_>,
+        provider: &dyn Provider,
+        h: &RunHandles<'_>,
+        retries: &mut u32,
+        max_retries: u32,
+    ) -> Result<AssistantMessage> {
         let mut attempt = 0u32;
         loop {
             let events = h.events.clone();
             let mut live = Usage::default();
             let mut started = false;
-            let model = self.config.model.clone();
+            let model = req.model.clone();
             let mut sink = |e: StreamEvent| {
                 if !started {
                     started = true;
@@ -894,7 +1037,7 @@ impl Agent {
                     usage: live,
                 });
             };
-            match self.provider.stream(req, &mut sink, h.abort).await {
+            match provider.stream(req, &mut sink, h.abort).await {
                 Ok(msg) => {
                     if attempt > 0 {
                         let _ = h.events.send(AgentEvent::AutoRetryEnd {
@@ -907,7 +1050,7 @@ impl Agent {
                 Err(e)
                     if self.config.retry.enabled
                         && e.is_retryable()
-                        && attempt < self.config.retry.max_retries
+                        && attempt < max_retries
                         && !h.abort.is_aborted() =>
                 {
                     attempt += 1;
@@ -922,7 +1065,7 @@ impl Agent {
                     };
                     let _ = h.events.send(AgentEvent::AutoRetryStart {
                         attempt,
-                        max_attempts: self.config.retry.max_retries,
+                        max_attempts: max_retries,
                         delay_ms: delay.as_millis() as u64,
                         error: e.to_string(),
                     });

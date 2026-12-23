@@ -163,6 +163,11 @@ pub struct ToolContext {
     /// Content of files before each change, for `undo` and `/undo`.
     /// Shared with subagents, so their changes can be rolled back too.
     pub journal: Arc<Mutex<crate::patch_intel::Journal>>,
+    /// Picks the model per request (shared with subagents: one health
+    /// table and one session spend). Off for a bare context.
+    pub router: Arc<crate::router::Router>,
+    /// How this agent constrains routing (class, pinned model, author).
+    pub route: crate::router::RouteScope,
 }
 
 /// Strips Windows extended-length verbatim prefixes (`\\?\` / `\\?\UNC\`) so canonical
@@ -212,6 +217,8 @@ impl ToolContext {
             stop: Arc::new(crate::stop::StopSettings::default()),
             guides_seen: Arc::new(Mutex::new(crate::repo::notes::GuideTracker::default())),
             journal: Arc::new(Mutex::new(crate::patch_intel::Journal::default())),
+            router: crate::router::Router::disabled(),
+            route: crate::router::RouteScope::default(),
             cwd,
         }
     }

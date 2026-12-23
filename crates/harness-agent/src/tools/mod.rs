@@ -10,6 +10,7 @@ pub mod patch;
 pub mod read;
 pub mod task;
 pub mod todo;
+pub mod web;
 pub mod write;
 
 use std::collections::HashMap;
@@ -336,6 +337,7 @@ pub fn builtin_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(grep::GrepTool),
         Arc::new(find::FindTool),
         Arc::new(ls::LsTool),
+        Arc::new(web::WebFetchTool::default()),
         Arc::new(todo::TodoTool),
     ]
 }

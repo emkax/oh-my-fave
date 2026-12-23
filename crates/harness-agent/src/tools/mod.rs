@@ -18,6 +18,7 @@ pub mod read;
 pub mod search;
 pub mod task;
 pub mod todo;
+pub mod undo;
 pub mod verify;
 pub mod web;
 pub mod write;
@@ -159,6 +160,9 @@ pub struct ToolContext {
     /// AGENTS.md / CLAUDE.md files already in the model's context, so a
     /// nested guide is added to a tool result only the first time.
     pub guides_seen: Arc<Mutex<crate::repo::notes::GuideTracker>>,
+    /// Content of files before each change, for `undo` and `/undo`.
+    /// Shared with subagents, so their changes can be rolled back too.
+    pub journal: Arc<Mutex<crate::patch_intel::Journal>>,
 }
 
 /// Strips Windows extended-length verbatim prefixes (`\\?\` / `\\?\UNC\`) so canonical
@@ -207,6 +211,7 @@ impl ToolContext {
             }),
             stop: Arc::new(crate::stop::StopSettings::default()),
             guides_seen: Arc::new(Mutex::new(crate::repo::notes::GuideTracker::default())),
+            journal: Arc::new(Mutex::new(crate::patch_intel::Journal::default())),
             cwd,
         }
     }
@@ -390,6 +395,7 @@ pub fn builtin_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(write::WriteTool),
         Arc::new(edit::EditTool),
         Arc::new(patch::ApplyPatchTool),
+        Arc::new(undo::UndoTool),
         Arc::new(bash::BashTool),
         Arc::new(diagnostics::DiagnosticsTool),
         Arc::new(verify::VerifyTool),

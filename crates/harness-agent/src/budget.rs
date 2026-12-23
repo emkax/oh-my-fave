@@ -46,6 +46,10 @@ pub struct ContextSettings {
     pub dedupe: bool,
     /// Repeat the task-state digest every this many tool turns (0 = never).
     pub recite_every: u32,
+    /// Tell the model when the evidence shows its plan is out of date
+    /// (steps closed while checks fail, repeated failures, edits with no
+    /// step in progress).
+    pub adaptive_plan: bool,
 }
 
 impl Default for ContextSettings {
@@ -58,6 +62,7 @@ impl Default for ContextSettings {
             min_mask_chars: 1200,
             dedupe: true,
             recite_every: 6,
+            adaptive_plan: true,
         }
     }
 }

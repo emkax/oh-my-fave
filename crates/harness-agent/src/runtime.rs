@@ -196,6 +196,10 @@ pub const BUILTIN_COMMANDS: &[(&str, &str)] = &[
         "state",
         "Show the task plan, acceptance criteria and evidence",
     ),
+    (
+        "undo",
+        "Revert the agent's newest file change: /undo [list|force]",
+    ),
     ("copy", "Print the last assistant reply"),
     ("clear", "Clear the screen (TUI)"),
     ("quit", "Exit"),
@@ -1049,6 +1053,39 @@ impl Runtime {
                 let r = crate::tools::verify::run_verification(&a, &self.ctx, abort, &|_| {}).await;
                 self.persist_task_state();
                 info(r.render())
+            }
+            "undo" => {
+                if self.is_running {
+                    return info("Wait for the current run to finish before /undo.".into());
+                }
+                if args == "list" {
+                    return info(crate::tools::undo::render_list(&self.ctx));
+                }
+                if !args.is_empty() && args != "force" {
+                    return info("Usage: /undo [list|force]".into());
+                }
+                match crate::tools::undo::undo_last(&self.ctx, args == "force", false) {
+                    Ok((msg, details)) => {
+                        let files: Vec<String> = ["restored", "deleted", "overwritten"]
+                            .iter()
+                            .flat_map(|k| details[*k].as_array().cloned().unwrap_or_default())
+                            .filter_map(|v| v.as_str().map(String::from))
+                            .collect();
+                        if let Ok(mut st) = self.ctx.task.lock() {
+                            st.record_edit(&files);
+                            st.decisions.push(format!(
+                                "the user reverted change #{} with /undo ({})",
+                                details["change"],
+                                files.join(", ")
+                            ));
+                        }
+                        self.persist_task_state();
+                        info(format!(
+                            "{msg}\nThe agent must read these files again before editing them."
+                        ))
+                    }
+                    Err(e) => info(e),
+                }
             }
             "jobs" => {
                 let mut parts = args.split_whitespace();

@@ -529,6 +529,8 @@ impl Agent {
             st.seed_objective(&text);
         }
         let mut tool_turns = 0u32;
+        // Plan drift already reported in this run.
+        let mut drift_seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         let gate_on = self.ctx.verify.gate && self.ctx.depth == 0;
         let edits_at_start = self.ctx.task.lock().map(|t| t.edit_count).unwrap_or(0);
         let git_before = if gate_on {
@@ -655,6 +657,18 @@ impl Agent {
                     {
                         last.content
                             .push(Content::text(format!("\n{}", st.digest())));
+                    }
+                    // Facts that contradict the plan: ask for a revision once.
+                    if self.ctx.context.adaptive_plan
+                        && let Ok(st) = self.ctx.task.lock()
+                        && let Some(d) = st.drift()
+                        && drift_seen.insert(d.key)
+                        && let Some(last) = results.last_mut()
+                    {
+                        last.content.push(Content::text(format!(
+                            "\n<plan-check>{}</plan-check>",
+                            d.message
+                        )));
                     }
                 }
                 for r in &results {
@@ -1543,6 +1557,13 @@ impl Agent {
         };
         // A call to a deferred tool loads it for the rest of the session.
         let loaded_now = self.ctx.tool_set.activate(&[tool.name()]);
+        // Content before the change, for undo and the format review.
+        let journaled = tool.kind() == ToolKind::Edit && tool.name() != "undo";
+        let before = if journaled {
+            crate::patch_intel::snapshot(&facts.paths)
+        } else {
+            Vec::new()
+        };
         let limit = self.ctx.engine.timeout_for(tool.kind());
         let retries = if tool.kind() == ToolKind::Read {
             self.ctx.engine.read_retries
@@ -1585,12 +1606,34 @@ impl Agent {
             }
             break o;
         };
+        let call_summary = tool.summary(&args);
+        if !before.is_empty() {
+            let notes = if out.is_error {
+                Vec::new()
+            } else {
+                crate::patch_intel::review(&self.ctx.cwd, &before)
+            };
+            let change = self
+                .ctx
+                .journal
+                .lock()
+                .ok()
+                .and_then(|mut j| j.record(tool.name(), &call_summary, before));
+            if let (Some(id), Some(Value::Object(d))) = (change, out.details.as_mut()) {
+                d.insert("change".into(), json!(id));
+            }
+            if !notes.is_empty() {
+                out.content.push(Content::text(format!(
+                    "\nFormat check: {}.",
+                    notes.join("; ")
+                )));
+            }
+        }
         let raw_text = out.text_content();
         let raw_error = out.is_error;
         self.annotate(tool.kind(), &facts, &mut out).await;
         engine::cap_output(&mut out, self.ctx.engine.max_output_chars);
         engine::tag_error(&mut out);
-        let call_summary = tool.summary(&args);
         self.record_call(call, tool.as_ref(), &facts, &call_summary, &mut out);
         if loop_checked
             && let Some(note) = h

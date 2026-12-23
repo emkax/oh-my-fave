@@ -3,6 +3,7 @@
 
 pub mod bash;
 pub mod code;
+pub mod diagnostics;
 pub mod edit;
 pub mod find;
 pub mod grep;
@@ -132,6 +133,8 @@ pub struct ToolContext {
     pub jobs: Arc<jobs::JobTable>,
     /// Repository index, built on first use and shared with subagents.
     pub repo: Arc<crate::repo::RepoCache>,
+    /// Language servers, started on first use and shared with subagents.
+    pub lsp: Arc<crate::lsp::LspPool>,
     /// AGENTS.md / CLAUDE.md files already in the model's context, so a
     /// nested guide is added to a tool result only the first time.
     pub guides_seen: Arc<Mutex<crate::repo::notes::GuideTracker>>,
@@ -171,6 +174,7 @@ impl ToolContext {
             depth: 0,
             jobs: jobs::JobTable::new(),
             repo: crate::repo::RepoCache::new(&cwd),
+            lsp: crate::lsp::LspPool::new(&cwd, crate::lsp::LspSettings::default(), Vec::new()),
             guides_seen: Arc::new(Mutex::new(crate::repo::notes::GuideTracker::default())),
             cwd,
         }
@@ -295,6 +299,12 @@ pub trait Tool: Send + Sync {
     fn target_url(&self, _args: &Value) -> Option<String> {
         None
     }
+    /// The command line an execute tool will run, for the shell risk
+    /// classifier and command rules. `None` means "use the `command`
+    /// argument" (bash).
+    fn command_for_gate(&self, _args: &Value, _ctx: &ToolContext) -> Option<String> {
+        None
+    }
     /// Whether this call may run at the same time as the other
     /// parallel-safe calls in the same assistant message, given the
     /// caller's permission mode. Default: only read tools.
@@ -350,6 +360,7 @@ pub fn builtin_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(edit::EditTool),
         Arc::new(patch::ApplyPatchTool),
         Arc::new(bash::BashTool),
+        Arc::new(diagnostics::DiagnosticsTool),
         Arc::new(jobs::JobsTool),
         Arc::new(grep::GrepTool),
         Arc::new(find::FindTool),

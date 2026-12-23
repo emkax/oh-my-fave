@@ -282,6 +282,7 @@ impl Runtime {
         if let Some(sh) = &settings.shell_path {
             ctx.shell = sh.clone();
         }
+        ctx.lsp = crate::lsp::LspPool::new(&cwd, settings.lsp.clone(), ctx.secret_env.to_vec());
         let role = match opts.role.as_deref() {
             None | Some("") | Some("none") => None,
             Some(r) => Some(RoleProfile::load(r, &cwd).ok_or_else(|| {

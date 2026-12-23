@@ -350,10 +350,11 @@ impl CallFacts {
         {
             paths.push(ctx.cwd.clone());
         }
-        let command = args
-            .get("command")
-            .and_then(Value::as_str)
-            .map(String::from);
+        let command = tool.command_for_gate(args, ctx).or_else(|| {
+            args.get("command")
+                .and_then(Value::as_str)
+                .map(String::from)
+        });
         let (risk, risk_reasons) = match (&command, tool.kind()) {
             (Some(c), ToolKind::Execute) => {
                 let a = assess(c);

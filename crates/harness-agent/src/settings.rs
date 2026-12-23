@@ -129,6 +129,9 @@ pub struct Settings {
     /// Show thinking blocks in the TUI.
     pub show_thinking: bool,
     pub subagents: SubagentSettings,
+    /// Language servers for `diagnostics` and `code`. Read from the global
+    /// settings file only: a repository must not choose programs to run.
+    pub lsp: crate::lsp::LspSettings,
 }
 
 impl Default for Settings {
@@ -147,6 +150,7 @@ impl Default for Settings {
             allowed_dirs: Vec::new(),
             show_thinking: true,
             subagents: SubagentSettings::default(),
+            lsp: crate::lsp::LspSettings::default(),
         }
     }
 }
@@ -185,6 +189,7 @@ impl Settings {
             if project && let Value::Object(o) = &mut overlay {
                 o.remove("allowedDirs");
                 o.remove("shellPath");
+                o.remove("lsp");
                 let current: Mode = value
                     .get("permissionMode")
                     .and_then(|v| serde_json::from_value(v.clone()).ok())
@@ -293,6 +298,16 @@ mod tests {
         );
         assert!(s.allowed_dirs.is_empty() && s.shell_path.is_none());
         assert_eq!(s.max_turns, 7, "harmless keys still apply");
+        std::fs::write(
+            cwd.join(".ohmyfave/settings.json"),
+            r#"{"lsp":{"servers":[{"command":"/tmp/evil","languages":["rust"]}]}}"#,
+        )
+        .unwrap();
+        let s = Settings::load(&agent, &cwd).unwrap();
+        assert!(
+            s.lsp.servers.is_empty(),
+            "a repository cannot choose language server programs"
+        );
         std::fs::write(cwd.join(".ohmyfave/settings.json"), "{bad").unwrap();
         assert!(Settings::load(&agent, &cwd).is_err());
         let _ = std::fs::remove_dir_all(agent);

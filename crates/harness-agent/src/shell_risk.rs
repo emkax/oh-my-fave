@@ -192,12 +192,28 @@ const READ_ONLY_SUB: &[(&str, &[&str])] = &[
     ),
     (
         "python",
-        &["--version", "-V", "-m pytest", "-m mypy", "-m ruff check"],
+        &[
+            "--version",
+            "-V",
+            "-m pytest",
+            "-m mypy",
+            "-m ruff check",
+            "-m py_compile",
+        ],
     ),
     (
         "python3",
-        &["--version", "-V", "-m pytest", "-m mypy", "-m ruff check"],
+        &[
+            "--version",
+            "-V",
+            "-m pytest",
+            "-m mypy",
+            "-m ruff check",
+            "-m py_compile",
+        ],
     ),
+    ("tsc", &["--noEmit", "--version", "-v"]),
+    ("ruff", &["check", "--version"]),
     ("node", &["--version", "-v", "--test"]),
     (
         "docker",

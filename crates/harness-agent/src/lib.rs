@@ -9,11 +9,13 @@
 pub mod abort;
 pub mod agent;
 pub mod auth;
+pub mod checks;
 pub mod compaction;
 pub mod context;
 pub mod diff;
 pub mod error;
 pub mod glob;
+pub mod lsp;
 pub mod model;
 pub mod nav;
 pub mod permission;

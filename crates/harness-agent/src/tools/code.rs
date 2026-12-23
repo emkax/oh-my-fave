@@ -307,6 +307,63 @@ pub fn repo_map(idx: &RepoIndex, budget: usize) -> String {
     s
 }
 
+/// Exact definition or references from a language server, when one is
+/// installed for the symbol's language. `None` falls back to the index.
+async fn lsp_lookup(
+    idx: &RepoIndex,
+    ctx: &ToolContext,
+    args: &Value,
+    action: &str,
+    limit: usize,
+) -> Option<String> {
+    let symbol = arg_str(args, "symbol")?.trim();
+    let path = arg_str(args, "path").map(|p| ctx.display(&ctx.resolve(p)));
+    let r = *pick_defs(idx, symbol, path.as_deref()).first()?;
+    let f = &idx.files[r.0];
+    let lang = f.lang.as_str();
+    if !ctx.lsp.available_for(lang) {
+        return None;
+    }
+    let sym = idx.symbol(r);
+    // Column of the name on its definition line.
+    let text = idx.read_text(r.0)?;
+    let line_text = text.lines().nth(sym.line - 1)?;
+    let col = line_text.find(sym.name.as_str())? + 1;
+    let server = ctx.lsp.server(lang).await.ok()?;
+    let abs = ctx.cwd.join(&f.rel);
+    let locs = if action == "definition" {
+        // Ask from a reference site when there is one, so the server
+        // resolves through imports; else from the definition itself.
+        server.definition(&abs, sym.line, col).await.ok()?
+    } else {
+        server.references(&abs, sym.line, col).await.ok()?
+    };
+    if locs.is_empty() {
+        return None;
+    }
+    let mut s = format!("{} of {} ({}):\n", action, sym.name, server.name);
+    let mut last = String::new();
+    for l in locs.iter().take(limit) {
+        let line = std::fs::read_to_string(ctx.cwd.join(&l.path))
+            .ok()
+            .and_then(|t| {
+                t.lines()
+                    .nth(l.line - 1)
+                    .map(|x| x.trim().chars().take(160).collect::<String>())
+            })
+            .unwrap_or_default();
+        if l.path != last {
+            s.push_str(&format!("{}:\n", l.path));
+            last = l.path.clone();
+        }
+        s.push_str(&format!("  {}:{} {line}\n", l.line, l.column));
+    }
+    if locs.len() > limit {
+        s.push_str(&format!("[{} more]\n", locs.len() - limit));
+    }
+    Some(s.trim_end().to_string())
+}
+
 impl Tool for CodeTool {
     fn name(&self) -> &'static str {
         "code"
@@ -364,6 +421,12 @@ impl Tool for CodeTool {
             }
             let idx = ctx.repo.get_async().await;
             let limit = arg_u64(&args, "limit").map_or(50, |l| l.clamp(1, 500) as usize);
+            if matches!(action, "definition" | "references")
+                && let Some(text) = lsp_lookup(&idx, ctx, &args, action, limit).await
+            {
+                return ToolOutput::text(ctx.redactor.redact(&text))
+                    .with_details(json!({"action": action, "source": "lsp"}));
+            }
             let symbol = arg_str(&args, "symbol")
                 .map(str::trim)
                 .filter(|s| !s.is_empty());

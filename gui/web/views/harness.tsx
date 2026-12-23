@@ -5,23 +5,25 @@ import { useState } from 'preact/hooks';
 import { cancelRoleRun, initWorkspace, resumeRoleRun, SLUG, SLUG_HINT, startRoleRun, type PlanSummary } from '../actions.ts';
 import { RolePicker } from '../agent.tsx';
 import { api, q } from '../api.ts';
-import { sendAgentCommand } from '../commands.ts';
 import { newTerminal } from '../panel.tsx';
 import {
   notify,
-  openFile,
   openReport,
   prompt,
   ROLE_INFO,
   ROLES,
   selectedRole,
   selectedRun,
+  selectedSkill,
+  showManager,
   showPanel,
   status,
   surface,
 } from '../state.ts';
 import { CliLine, Empty, ErrorBox, humanize, Icon, Loading, RoleChip, shortHash, StateBadge, timeAgo, useApi } from '../ui.tsx';
 import { Chips, Kv, ViewHeader } from './common.tsx';
+import { scaffoldSkill } from './skills.tsx';
+import { approvalState, decisionState } from '../status.ts';
 
 // ---------------------------------------------------------------- Runs
 
@@ -57,7 +59,7 @@ function RunDetail({ run }: { run: RunRow }): JSX.Element {
       <div class="inspector-head">
         <div class="row gap wrap">
           <strong class="big">{run.id}</strong>
-          <StateBadge state={run.status} />
+          <StateBadge state={run.status} kind="run" />
           <RoleChip role={run.role} />
         </div>
         <div class="row gap muted small">
@@ -121,7 +123,7 @@ export function ToolEventsTable({ events }: { events: ToolEvent[] }): JSX.Elemen
               <code>{e.toolName}</code>
             </td>
             <td>
-              <StateBadge state={e.decision.toLowerCase().startsWith('allow') ? 'allow' : e.decision.toLowerCase().includes('approval') ? 'needs_approval' : 'deny'} label={humanize(e.decision)} />
+              <StateBadge state={decisionState(e.decision)} kind="decision" />
             </td>
             <td>
               <code class="small">{e.reasonCode}</code>
@@ -165,7 +167,7 @@ export function RunsView(): JSX.Element {
                   <RoleChip role={r.role} compact />
                   <strong class="ellipsis">{r.id}</strong>
                   <span class="grow" />
-                  <StateBadge state={r.status} />
+                  <StateBadge state={r.status} kind="run" />
                 </div>
                 <div class="row gap muted small">
                   <span>{r.planId ?? 'standalone'}</span>
@@ -197,17 +199,6 @@ interface Approval {
   consumed_at: string | null;
 }
 
-function approvalState(a: Approval): string {
-  if (a.consumed_at) return 'completed';
-  if (Date.parse(a.expires_at) < Date.now()) return 'cancelled';
-  return 'waiting_approval';
-}
-
-function approvalLabel(a: Approval): string {
-  if (a.consumed_at) return 'Consumed';
-  if (Date.parse(a.expires_at) < Date.now()) return 'Expired';
-  return 'Active';
-}
 
 export function ApprovalsView(): JSX.Element {
   const { data, error, loading } = useApi<Approval[]>('/api/approvals');
@@ -284,7 +275,7 @@ export function ApprovalsView(): JSX.Element {
                   <td class="nowrap">{timeAgo(a.created_at)}</td>
                   <td class="nowrap">{new Date(a.expires_at).toLocaleString()}</td>
                   <td>
-                    <StateBadge state={approvalState(a)} label={approvalLabel(a)} />
+                    <StateBadge state={approvalState(a)} kind="approval" />
                   </td>
                 </tr>
               ))}
@@ -392,33 +383,10 @@ export function ContextView(): JSX.Element {
   const { data: profile, error } = useApi<RoleProfile>(`/api/roles/${encodeURIComponent(role)}`, [role]);
   const { data: mcp } = useApi<{ tools: Array<{ tool: string; server_id: string; capability: string; schema_hash: string; roles: string[] }> }>(`/api/mcp${q({ role })}`, [role]);
   const { data: skills, reload: reloadSkills } = useApi<Skill[]>(`/api/skills${q({ role })}`, [role]);
-  const ws = status.value?.workspace ?? '';
-  const rel = (abs: string): string | null => (abs.startsWith(`${ws}/`) ? abs.slice(ws.length + 1) : null);
-  const scaffold = async (): Promise<void> => {
-    const v = await prompt({
-      title: 'New skill package',
-      body: 'Creates skills/<name>/SKILL.md and skill-manifest.toml with a SHA-256 digest. Skills add context for a role; they never grant permissions.',
-      fields: [
-        { name: 'name', label: 'Name', placeholder: 'custom-lint', pattern: SLUG, patternHint: SLUG_HINT, required: true },
-        { name: 'role', label: 'Role', value: role, options: ROLES.map((r) => ({ value: r, label: ROLE_INFO[r]?.label ?? r })) },
-        { name: 'description', label: 'Description', value: 'Custom scoped role skill package.', required: true },
-      ],
-      submitLabel: 'Create skill',
-      cli: (v) => `ohmyfave skills scaffold ${v.name || '…'} --role=${v.role} --description='${(v.description ?? '').replace(/'/g, `'\\''`)}' --out=./skills`,
-    });
-    if (!v) return;
-    const r = await api.post<{ name: string; skill_dir: string }>('/api/skills/scaffold', v);
-    if (r.ok && r.data) {
-      notify('success', `Skill ${r.data.name} created`, undefined, r.cli);
-      reloadSkills();
-      const p = rel(r.data.skill_dir);
-      if (p) openFile(`${p}/SKILL.md`);
-    } else notify('error', 'Skill was not created', r.error, r.cli);
-  };
   return (
     <div class="view">
-      <ViewHeader icon="shield" title="Context & Tools" subtitle="What each role may do, enforced by the Rust policy engine and MCP gateway. Prompts, hidden tools and skills only shape context; they are not the security boundary.">
-        <button class="btn" onClick={() => void scaffold()}>
+      <ViewHeader icon="shield" title="Permissions & Tools" subtitle="What each role may do, enforced by the Rust policy engine and MCP gateway. Prompts, hidden tools and skills only shape context; they are not the security boundary.">
+        <button class="btn" onClick={() => void scaffoldSkill(role).then(() => reloadSkills())}>
           <Icon name="new-file" /> New skill
         </button>
       </ViewHeader>
@@ -492,42 +460,24 @@ export function ContextView(): JSX.Element {
           <CliLine cli={`ohmyfave mcp list --role=${role}`} />
         </div>
         <div class="card">
-          <div class="row gap">
+          <div class="row gap wrap">
             <strong>Skills</strong>
-            <span class="muted small">SKILL.md packages in ./skills compatible with {ROLE_INFO[role]?.label}</span>
+            <span class="muted small">
+              {skills ? `${skills.length} SKILL.md packages in ./skills can be loaded by ${ROLE_INFO[role]?.label}.` : 'Loading skills…'} Skills shape context only; the permissions above are what the Rust policy engine enforces.
+            </span>
+            <span class="grow" />
+            <button class="btn small" onClick={() => showManager('skills')}>
+              <Icon name="sparkle" /> Open Skills
+            </button>
           </div>
-          {skills && skills.length === 0 ? <div class="muted small">No compatible skills in this workspace.</div> : null}
-          {(skills ?? []).map((s) => {
-            const p = rel(s.skill_dir);
-            return (
-              <div key={s.name} class="list-item static">
-                <div class="row gap wrap">
-                  <strong>{s.name}</strong>
-                  {s.version ? <span class="muted small">v{s.version}</span> : null}
-                  <span class="tag">~{s.estimated_tokens} tokens</span>
-                  {s.tags.map((t) => (
-                    <span key={t} class="tag">
-                      {t}
-                    </span>
-                  ))}
-                  <span class="grow" />
-                  <button
-                    class="btn small primary"
-                    onClick={() => void sendAgentCommand(`/skill:${s.name}`, { role, execute: true })}
-                    title={`Run /skill:${s.name} in agent terminal`}
-                  >
-                    <Icon name="play" /> Run /skill:{s.name}
-                  </button>
-                  {p ? (
-                    <button class="btn small" onClick={() => openFile(`${p}/SKILL.md`)}>
-                      Open SKILL.md
-                    </button>
-                  ) : null}
-                </div>
-                <div class="muted small">{s.description}</div>
-              </div>
-            );
-          })}
+          <div class="row gap wrap">
+            {(skills ?? []).slice(0, 16).map((s) => (
+              <button key={s.name} class="cmd-chip" onClick={() => ((selectedSkill.value = s.name), showManager('skills'))} title={s.description}>
+                {s.name}
+              </button>
+            ))}
+            {(skills?.length ?? 0) > 16 ? <span class="muted small">+{(skills?.length ?? 0) - 16} more</span> : null}
+          </div>
           <CliLine cli={`ohmyfave skills list --role=${role} --skills-dir=./skills`} />
         </div>
         <CustomRoleValidator />

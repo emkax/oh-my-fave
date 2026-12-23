@@ -14,8 +14,8 @@ use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
 use super::{
-    MAX_OUTPUT_BYTES, MAX_OUTPUT_LINES, Progress, Tool, ToolContext, ToolKind, ToolOutput, arg_u64,
-    require_str, truncate_tail,
+    MAX_OUTPUT_BYTES, MAX_OUTPUT_LINES, Progress, Tool, ToolContext, ToolKind, ToolOutput,
+    arg_bool, arg_u64, require_str, truncate_tail,
 };
 use crate::abort::AbortSignal;
 use crate::provider::BoxFuture;
@@ -38,7 +38,7 @@ pub struct BashResult {
 }
 
 #[cfg(unix)]
-fn kill_group(pid: u32) {
+pub(crate) fn kill_group(pid: u32) {
     // SIGTERM, then SIGKILL after a short grace period, to the whole group.
     let group = format!("-{pid}");
     let _ = std::process::Command::new("kill")
@@ -60,22 +60,16 @@ fn kill_group(pid: u32) {
 }
 
 #[cfg(not(unix))]
-fn kill_group(pid: u32) {
+pub(crate) fn kill_group(pid: u32) {
     let _ = std::process::Command::new("taskkill")
         .args(["/T", "/F", "/PID", &pid.to_string()])
         .status();
 }
 
-/// Runs `command` through the context's shell. Used by the tool and by the
-/// RPC `bash` command.
-pub async fn run_command(
-    command: &str,
-    ctx: &ToolContext,
-    timeout_secs: u64,
-    abort: &AbortSignal,
-    progress: Progress<'_>,
-) -> std::io::Result<BashResult> {
-    let started = Instant::now();
+/// The shell command as the bash tool and background jobs run it: the
+/// context's shell, the working directory, stdin closed, output piped,
+/// secret env vars removed, and (on Unix) its own process group.
+pub(crate) fn shell_command(command: &str, ctx: &ToolContext) -> Command {
     let mut cmd = Command::new(&ctx.shell);
     let shell_name = std::path::Path::new(&ctx.shell)
         .file_name()
@@ -111,7 +105,20 @@ pub async fn run_command(
         .env("NO_COLOR", "1");
     #[cfg(unix)]
     cmd.process_group(0);
-    let mut child = cmd.spawn()?;
+    cmd
+}
+
+/// Runs `command` through the context's shell. Used by the tool and by the
+/// RPC `bash` command.
+pub async fn run_command(
+    command: &str,
+    ctx: &ToolContext,
+    timeout_secs: u64,
+    abort: &AbortSignal,
+    progress: Progress<'_>,
+) -> std::io::Result<BashResult> {
+    let started = Instant::now();
+    let mut child = shell_command(command, ctx).spawn()?;
     let pid = child.id();
     let mut stdout = child.stdout.take();
     let mut stderr = child.stderr.take();
@@ -215,9 +222,10 @@ impl Tool for BashTool {
 
     fn description(&self) -> String {
         "Run a shell command in the working directory and return stdout and stderr combined. stdin is closed, so commands must not \
-         wait for input (pass -y / --yes or use non-interactive flags). Default timeout 120 s, maximum 1800 s; long-running \
-         servers should be started in the background with output redirected. Output over 2000 lines or 50 KB keeps the end \
-         and saves the full log to a file. Prefer read, grep, find and ls over cat, grep and find in the shell."
+         wait for input (pass -y / --yes or use non-interactive flags). Default timeout 120 s, maximum 1800 s. Set background=true \
+         for servers, watchers and long builds: the command starts and the call returns a job id at once; read its output, wait \
+         for it or stop it with the jobs tool. Output over 2000 lines or 50 KB keeps the end and saves the full log to a file. \
+         Prefer read, grep, find and ls over cat, grep and find in the shell."
             .into()
     }
 
@@ -226,7 +234,8 @@ impl Tool for BashTool {
             "type": "object",
             "properties": {
                 "command": {"type": "string", "description": "Shell command"},
-                "timeout": {"type": "integer", "description": "Timeout in seconds (default 120, max 1800)", "minimum": 1},
+                "timeout": {"type": "integer", "description": "Timeout in seconds (default 120, max 1800); ignored for background jobs", "minimum": 1},
+                "background": {"type": "boolean", "description": "Start as a background job and return its id immediately"},
                 "description": {"type": "string", "description": "Five to ten words on what this does"}
             },
             "required": ["command"]
@@ -240,10 +249,15 @@ impl Tool for BashTool {
     fn summary(&self, args: &Value) -> String {
         let cmd = args["command"].as_str().unwrap_or("?");
         let first = cmd.lines().next().unwrap_or(cmd);
-        if first.chars().count() > 120 {
+        let first = if first.chars().count() > 120 {
             format!("{}…", first.chars().take(120).collect::<String>())
         } else {
             first.to_string()
+        };
+        if arg_bool(args, "background") == Some(true) {
+            format!("{first} &")
+        } else {
+            first
         }
     }
 
@@ -260,6 +274,15 @@ impl Tool for BashTool {
                 Ok(_) => return ToolOutput::error("command is empty"),
                 Err(e) => return ToolOutput::error(e),
             };
+            if arg_bool(&args, "background") == Some(true) {
+                return match ctx.jobs.spawn(command, ctx) {
+                    Ok(id) => ToolOutput::text(format!(
+                        "Started background job {id}. Use jobs with action output, wait or kill and id {id}."
+                    ))
+                    .with_details(json!({"jobId": id, "background": true})),
+                    Err(e) => ToolOutput::error(format!("Cannot start background job: {e}")),
+                };
+            }
             let timeout = arg_u64(&args, "timeout").unwrap_or(ctx.default_timeout_secs);
             let r = match run_command(command, ctx, timeout, abort, progress).await {
                 Ok(r) => r,

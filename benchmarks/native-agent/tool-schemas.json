@@ -1,0 +1,43 @@
+{
+  "allTools": {
+    "schemaTokens": 3605,
+    "systemPromptTokens": 752,
+    "tools": [
+      "read",
+      "search",
+      "code",
+      "write",
+      "edit",
+      "apply_patch",
+      "bash",
+      "diagnostics",
+      "git",
+      "jobs",
+      "grep",
+      "find",
+      "ls",
+      "web_fetch",
+      "todo",
+      "task"
+    ],
+    "total": 4357
+  },
+  "dynamic": {
+    "schemaTokens": 1795,
+    "systemPromptTokens": 952,
+    "tools": [
+      "read",
+      "search",
+      "write",
+      "edit",
+      "bash",
+      "diagnostics",
+      "task",
+      "tool_search"
+    ],
+    "total": 2747
+  },
+  "estimator": "bytes / 4 of {name, description, input_schema} JSON and of the system prompt",
+  "savedPerRequest": 1610.0,
+  "savedPercent": 37.0
+}

@@ -71,6 +71,13 @@ pub enum EntryData {
         target_id: String,
         label: Option<String>,
     },
+    /// Extension data (Pi's `custom` entry): `customType` names the owner.
+    #[serde(rename_all = "camelCase")]
+    Custom {
+        custom_type: String,
+        #[serde(default)]
+        data: Value,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -289,6 +296,17 @@ impl Session {
             }
         }
         out
+    }
+
+    /// The latest `custom` entry of `custom_type` on the active branch.
+    pub fn latest_custom(&self, custom_type: &str) -> Option<Value> {
+        self.branch().iter().rev().find_map(|e| match &e.data {
+            EntryData::Custom {
+                custom_type: t,
+                data,
+            } if t == custom_type => Some(data.clone()),
+            _ => None,
+        })
     }
 
     /// All messages on the branch, ignoring compaction (for display and export).

@@ -91,6 +91,27 @@ impl Default for RetrySettings {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
+pub struct SubagentSettings {
+    /// Offer the `task` tool.
+    pub enabled: bool,
+    /// Subagents that may run at the same time (1–16).
+    pub max_parallel: usize,
+    /// Turn budget per subagent, capped by `maxTurns`.
+    pub max_turns: u32,
+}
+
+impl Default for SubagentSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_parallel: 4,
+            max_turns: 40,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub default_provider: Option<String>,
     pub default_model: Option<String>,
@@ -107,6 +128,24 @@ pub struct Settings {
     pub allowed_dirs: Vec<PathBuf>,
     /// Show thinking blocks in the TUI.
     pub show_thinking: bool,
+    pub subagents: SubagentSettings,
+    /// Language servers for `diagnostics` and `code`. Read from the global
+    /// settings file only: a repository must not choose programs to run.
+    pub lsp: crate::lsp::LspSettings,
+    /// Dynamic tool loading.
+    pub tools: crate::tools::loading::LoadingSettings,
+    /// Timeouts, retries and output limits around tool calls.
+    pub engine: crate::tools::engine::EngineSettings,
+    /// Token budget: observation masking, dedupe, task-state recitation.
+    pub context: crate::budget::ContextSettings,
+    /// Verify changes before a run may finish.
+    pub verify: crate::verify::VerifySettings,
+    /// Loop detection, progress checks and run budgets.
+    pub stop: crate::stop::StopSettings,
+    /// Model routing by task class, fallback chains, provider health.
+    pub router: crate::router::RouterSettings,
+    /// The `parallel` tool: workers, quotas, isolation.
+    pub parallel: crate::parallel::ParallelSettings,
 }
 
 impl Default for Settings {
@@ -124,6 +163,15 @@ impl Default for Settings {
             shell_path: None,
             allowed_dirs: Vec::new(),
             show_thinking: true,
+            subagents: SubagentSettings::default(),
+            lsp: crate::lsp::LspSettings::default(),
+            tools: crate::tools::loading::LoadingSettings::default(),
+            engine: crate::tools::engine::EngineSettings::default(),
+            context: crate::budget::ContextSettings::default(),
+            verify: crate::verify::VerifySettings::default(),
+            stop: crate::stop::StopSettings::default(),
+            router: crate::router::RouterSettings::default(),
+            parallel: crate::parallel::ParallelSettings::default(),
         }
     }
 }
@@ -146,7 +194,9 @@ impl Settings {
     /// A project's `.ohmyfave/settings.json` ships with the repository, so it
     /// is not trusted to loosen the permission gate: it may only make
     /// `permissionMode` stricter, and `allowedDirs` / `shellPath` are read from
-    /// the global file only.
+    /// the global file only. For the same reason it cannot choose router
+    /// models (`router.profiles`) and may only lower `router.sessionMaxCostUsd`
+    /// and the `parallel` worker count and quotas.
     pub fn load(agent_dir: &Path, cwd: &Path) -> Result<Self> {
         let mut value = serde_json::to_value(Self::default())?;
         for (path, project) in [
@@ -162,6 +212,7 @@ impl Settings {
             if project && let Value::Object(o) = &mut overlay {
                 o.remove("allowedDirs");
                 o.remove("shellPath");
+                o.remove("lsp");
                 let current: Mode = value
                     .get("permissionMode")
                     .and_then(|v| serde_json::from_value(v.clone()).ok())
@@ -171,6 +222,32 @@ impl Settings {
                     .and_then(|v| serde_json::from_value(v.clone()).ok());
                 if wanted.is_none_or(|m| m.permissiveness() > current.permissiveness()) {
                     o.remove("permissionMode");
+                }
+                if let Some(Value::Object(p)) = o.get_mut("parallel") {
+                    for key in [
+                        "maxWorkers",
+                        "maxTasks",
+                        "workerMaxTurns",
+                        "workerMaxTokens",
+                        "workerMaxCostUsd",
+                        "workerMaxWallSecs",
+                        "batchMaxTokens",
+                    ] {
+                        let cap = value["parallel"][key].as_f64();
+                        let wanted = p.get(key).and_then(Value::as_f64);
+                        // Unset (null) means unlimited: only a lower number is kept.
+                        if wanted.is_none_or(|w| w <= 0.0 || cap.is_some_and(|c| w > c)) {
+                            p.remove(key);
+                        }
+                    }
+                }
+                if let Some(Value::Object(r)) = o.get_mut("router") {
+                    r.remove("profiles");
+                    let cap = value["router"]["sessionMaxCostUsd"].as_f64();
+                    let wanted = r.get("sessionMaxCostUsd").and_then(Value::as_f64);
+                    if wanted.is_none_or(|w| w <= 0.0 || cap.is_some_and(|c| w > c)) {
+                        r.remove("sessionMaxCostUsd");
+                    }
                 }
             }
             merge(&mut value, overlay);
@@ -234,6 +311,61 @@ mod tests {
     }
 
     #[test]
+    fn project_settings_cannot_choose_router_models_or_raise_the_cap() {
+        let root = std::env::temp_dir().join(format!(
+            "ohmyfave-router-settings-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let agent = root.join("agent");
+        let cwd = root.join("repo");
+        std::fs::create_dir_all(&agent).unwrap();
+        std::fs::create_dir_all(project_dir(&cwd)).unwrap();
+        std::fs::write(agent.join("settings.json"), r#"{"router":{"sessionMaxCostUsd":5,"profiles":{"fast":["anthropic/claude-haiku-4-5"]}}}"#).unwrap();
+        std::fs::write(
+            project_dir(&cwd).join("settings.json"),
+            r#"{"router":{"sessionMaxCostUsd":50,"profiles":{"fast":["anthropic/claude-opus-4-1"]},"classes":{"simple_edit":"default"}}}"#,
+        )
+        .unwrap();
+        let s = Settings::load(&agent, &cwd).unwrap();
+        assert_eq!(
+            s.router.session_max_cost_usd,
+            Some(5.0),
+            "a project cannot raise the cap"
+        );
+        assert_eq!(
+            s.router.profiles[&crate::router::Profile::Fast],
+            ["anthropic/claude-haiku-4-5"]
+        );
+        assert_eq!(
+            s.router.classes[&crate::router::TaskClass::SimpleEdit],
+            crate::router::Profile::Default
+        );
+        std::fs::write(
+            project_dir(&cwd).join("settings.json"),
+            r#"{"router":{"sessionMaxCostUsd":2},"parallel":{"maxWorkers":16,"workerMaxWallSecs":60,"workerMaxTokens":5000,"isolation":"shared"}}"#,
+        )
+        .unwrap();
+        let s = Settings::load(&agent, &cwd).unwrap();
+        assert_eq!(
+            s.router.session_max_cost_usd,
+            Some(2.0),
+            "lowering is allowed"
+        );
+        assert_eq!(
+            s.parallel.max_workers, 4,
+            "a project cannot raise the worker count"
+        );
+        assert_eq!(s.parallel.worker_max_wall_secs, Some(60));
+        assert_eq!(
+            s.parallel.worker_max_tokens,
+            Some(5000),
+            "adding a limit is stricter, so it is kept"
+        );
+        assert_eq!(s.parallel.isolation, crate::parallel::Isolation::Shared);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn project_settings_override_global_and_defaults_fill_the_rest() {
         let agent = tmp("agent");
         let cwd = tmp("cwd");
@@ -270,6 +402,16 @@ mod tests {
         );
         assert!(s.allowed_dirs.is_empty() && s.shell_path.is_none());
         assert_eq!(s.max_turns, 7, "harmless keys still apply");
+        std::fs::write(
+            cwd.join(".ohmyfave/settings.json"),
+            r#"{"lsp":{"servers":[{"command":"/tmp/evil","languages":["rust"]}]}}"#,
+        )
+        .unwrap();
+        let s = Settings::load(&agent, &cwd).unwrap();
+        assert!(
+            s.lsp.servers.is_empty(),
+            "a repository cannot choose language server programs"
+        );
         std::fs::write(cwd.join(".ohmyfave/settings.json"), "{bad").unwrap();
         assert!(Settings::load(&agent, &cwd).is_err());
         let _ = std::fs::remove_dir_all(agent);

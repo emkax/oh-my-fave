@@ -288,7 +288,7 @@ fn tool_lines(tool: &ToolItem, w: usize, expand: bool, spinner: usize) -> Vec<Li
     };
     match tool.status {
         ToolStatus::Running => {
-            if tool.name == "bash" && !text.is_empty() {
+            if matches!(tool.name.as_str(), "bash" | "task") && !text.is_empty() {
                 tail(&mut out, 6, fg(t.muted));
             }
         }
@@ -310,7 +310,7 @@ fn tool_lines(tool: &ToolItem, w: usize, expand: bool, spinner: usize) -> Vec<Li
         }
         ToolStatus::Error => head(&mut out, 6, fg(t.err)),
         ToolStatus::Ok => match tool.name.as_str() {
-            "edit" | "write" => {
+            "edit" | "write" | "apply_patch" => {
                 let diff = d.and_then(|d| d["diff"].as_str()).unwrap_or("");
                 let (a, r) = (
                     d.and_then(|d| d["added"].as_u64()).unwrap_or(0),
@@ -380,6 +380,36 @@ fn tool_lines(tool: &ToolItem, w: usize, expand: bool, spinner: usize) -> Vec<Li
             }
             "grep" | "find" | "ls" => {
                 head(&mut out, 8, fg(t.muted));
+            }
+            "web_fetch" if d.is_some_and(|d| d["status"].is_u64()) => {
+                let d = d.unwrap_or(&serde_json::Value::Null);
+                let mut msg = format!("HTTP {}", d["status"]);
+                if let Some(ct) = d["contentType"].as_str().filter(|c| !c.is_empty()) {
+                    msg.push_str(&format!(" · {ct}"));
+                }
+                if let (Some(from), Some(to), Some(n)) =
+                    (d["from"].as_u64(), d["to"].as_u64(), d["lines"].as_u64())
+                {
+                    msg.push_str(&if from <= 1 && to >= n {
+                        format!(" · {n} lines")
+                    } else {
+                        format!(" · lines {from}–{to} of {n}")
+                    });
+                }
+                body(&mut out, &msg, fg(t.muted), w, None);
+            }
+            "task" => {
+                if let Some(s) = d.map(|d| &d["subagent"]) {
+                    let msg = format!(
+                        "{} · {} turns · {} tool calls · {} tokens",
+                        s["mode"].as_str().unwrap_or("?"),
+                        s["turns"],
+                        s["toolCalls"],
+                        s["usage"]["totalTokens"]
+                    );
+                    body(&mut out, &msg, fg(t.faint), w, None);
+                }
+                head(&mut out, 6, fg(t.muted));
             }
             _ => head(&mut out, 6, fg(t.muted)),
         },

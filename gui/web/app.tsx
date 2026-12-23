@@ -49,8 +49,13 @@ function TitleBar(): JSX.Element {
   return (
     <header class="titlebar">
       <div class="titlebar-left">
-        <img src="/favicon.svg" alt="" width="18" height="18" />
-        <span class="brand">OhMyFAVE</span>
+        <span class="brand-lockup" title="OhMyFAVE by FAVE Solution">
+          <img src="/favicon.svg" alt="" width="20" height="20" />
+          <span class="brand">
+            <span class="brand-oh">OhMy</span>
+            <span class="brand-fave">FAVE</span>
+          </span>
+        </span>
         <button class="title-btn" onClick={() => (settingsOpen.value = true)} title="Open folder, project and runtime settings">
           <Icon name="folder-opened" /> {workspaceName.value}
         </button>
@@ -179,8 +184,8 @@ function StatusBar(): JSX.Element {
         <code>/</code> Commands &amp; Skills
       </button>
       <div class="grow" />
-      <button class="status-item" onClick={() => showManager('agents')} title="Active agent role">
-        <span class="role-dot small" style={{ background: role?.color }} /> {role?.label}
+      <button class="status-item" onClick={() => showManager('agents')} title={`Selected role: ${role?.label}. New agent sessions, skills and workflows use this role.`}>
+        <span class="role-dot small" style={{ background: role?.color }} aria-hidden="true" /> Role: {role?.label}
       </button>
       <button
         class="status-item"

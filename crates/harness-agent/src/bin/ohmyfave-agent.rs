@@ -307,6 +307,16 @@ async fn run_once(mut rt: Runtime, prompt: String, json: bool, approve: bool) ->
                         eprintln!("… compacted {tokens_before} tokens")
                     }
                     AgentEvent::Notice { message, .. } => eprintln!("! {message}"),
+                    AgentEvent::Verification {
+                        status,
+                        round,
+                        summary,
+                    } => {
+                        eprintln!(
+                            "✓ verification {} (round {round}): {summary}",
+                            status.as_str()
+                        )
+                    }
                     _ => {}
                 }
             }
@@ -332,12 +342,18 @@ async fn run_once(mut rt: Runtime, prompt: String, json: bool, approve: bool) ->
     if !json && let Some(text) = rt.last_assistant_text().filter(|_| out.error.is_none()) {
         println!("{}", text.trim_end());
     }
+    let failed_verification = out
+        .completion
+        .as_ref()
+        .is_some_and(|c| c.status == harness_agent::agent::CompletionStatus::Failed);
     match (&out.error, out.aborted) {
         (_, true) => ExitCode::from(130),
         (Some(e), _) => {
             eprintln!("error: {e}");
             ExitCode::from(1)
         }
+        // The change was made but still fails verification.
+        _ if failed_verification => ExitCode::from(2),
         _ => ExitCode::SUCCESS,
     }
 }

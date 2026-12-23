@@ -3,8 +3,8 @@
 import type { JSX } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { api, q } from './api.ts';
-import { relativeSkillPath, sendAgentCommand, SLASH_COMMANDS, type SkillSummary } from './commands.ts';
-import { newTerminal } from './panel.tsx';
+import { relativeSkillPath, runSkill, sendAgentCommand, SLASH_COMMANDS, type SkillSummary } from './commands.ts';
+import { agentBackendLabel, newTerminal } from './panel.tsx';
 import {
   bumpState,
   confirmRequest,
@@ -495,7 +495,7 @@ function CommandPalette(): JSX.Element | null {
             badge: `~${s.estimated_tokens}t`,
             search: `${s.name} ${s.description} ${s.tags.join(' ')}`.toLowerCase(),
             skillPath: rel ? `${rel}/SKILL.md` : null,
-            run: () => void sendAgentCommand(`/skill:${s.name}`, { role, execute: true }),
+            run: () => void runSkill(s, role),
           });
         }
       }
@@ -526,7 +526,7 @@ function CommandPalette(): JSX.Element | null {
             kind: 'action',
             icon: 'hubot',
             title: `Launch ${ROLE_INFO[role]?.label ?? role} agent`,
-            desc: 'Open a new native Rust agent terminal for the selected role',
+            desc: `Open a new ${agentBackendLabel()} terminal for the selected role`,
             badge: 'action',
             search: 'launch agent terminal new session'.toLowerCase(),
             run: () => void newTerminal('agent', role),

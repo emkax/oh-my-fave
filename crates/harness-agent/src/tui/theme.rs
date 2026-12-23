@@ -160,9 +160,9 @@ pub fn mode_color(mode: Mode) -> Color {
 pub fn tool_color(name: &str) -> Color {
     let t = theme();
     match name {
-        "read" | "grep" | "find" | "ls" => t.cyan,
-        "edit" | "write" => t.orange,
-        "bash" => t.accent2,
+        "read" | "grep" | "find" | "ls" | "web_fetch" => t.cyan,
+        "edit" | "write" | "apply_patch" => t.orange,
+        "bash" | "jobs" => t.accent2,
         "todo" => t.ok,
         _ => t.accent,
     }

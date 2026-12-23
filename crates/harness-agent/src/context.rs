@@ -90,6 +90,9 @@ pub struct PromptInputs<'a> {
     /// Compact token-budgeted workspace folder navigation map.
     pub folder_map: Option<&'a str>,
     pub model_name: &'a str,
+    /// One line per deferred tool (dynamic loading); empty when every
+    /// tool's schema is sent.
+    pub deferred: &'a str,
 }
 
 const BASE: &str = "You are OhMyFAVE, an expert software engineering agent working in the user's project through tools. \
@@ -97,10 +100,11 @@ You read code before changing it, make focused changes that match the existing s
 project's own checks when that is possible.";
 
 const GUIDELINES: &str = "Guidelines:
-- Use read, grep, find and ls to explore; do not use cat, grep or find in bash for that.
+- Before changing code, run search with mode task and the task description. It returns the relevant files, the line ranges to read, the tests that cover them and the AGENTS.md files that apply. Read only those ranges; do not read whole directories or the whole repository.
+- Use search, read, grep, find and ls to explore; do not use cat, grep or find in bash for that.
 - Read a file before editing it. Use edit for targeted changes (copy oldText exactly, including indentation) and write only for new files or full rewrites.
 - Keep changes minimal and scoped to the request. Do not reformat unrelated code or add features nobody asked for.
-- Run tests, type checks or builds after changes when the project has them, and fix what you broke.
+- After changes, run diagnostics on the files you changed, then verify (it runs the tests that cover the change and the full suite) and fix what you broke. When you finish after changing files, the harness runs verify itself and sends failures back to you; you are done only when it passes.
 - For tasks with three or more steps, keep a todo list with the todo tool and update it as you go.
 - A tool call that is denied or declined is final: do not retry it; choose another approach or ask the user.
 - Never read or print secrets (.env files, keys, tokens) and never commit, push, publish or deploy unless the user explicitly asks.
@@ -118,6 +122,11 @@ pub fn build_system_prompt(i: &PromptInputs<'_>) -> String {
     for t in i.tools {
         let first = t.description.split(". ").next().unwrap_or(&t.description);
         out.push_str(&format!("- {}: {}\n", t.name, first.trim_end_matches('.')));
+    }
+    if !i.deferred.trim().is_empty() {
+        out.push_str("\nMore tools (not loaded yet; call one directly or load it with tool_search, and it stays loaded):\n");
+        out.push_str(i.deferred.trim_end());
+        out.push('\n');
     }
     out.push_str(&format!(
         "\nPermission mode: {} ({}).\n",
@@ -223,6 +232,7 @@ mod tests {
             append: Some("Extra rule."),
             folder_map: None,
             model_name: "Test",
+            deferred: "",
         });
         assert!(prompt.contains("- read: Read a file\n"));
         assert!(prompt.contains("Permission mode: plan (read-only"));

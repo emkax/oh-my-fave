@@ -27,7 +27,9 @@ use crate::resources::{
 };
 use crate::session::{EntryData, Session, list_sessions, sessions_dir};
 use crate::settings::{Settings, resolve_api_key, secret_env_names};
-use crate::tools::{Tool, ToolContext, builtin_tools};
+use crate::subagent::{AgentDef, load_agents};
+use crate::tools::task::{ModelResolver, SubagentEnv, TaskTool};
+use crate::tools::{Tool, ToolContext, ToolKind, builtin_tools};
 use crate::types::{Content, Message, Usage};
 
 /// How to start a runtime. `None` fields fall back to settings.
@@ -178,6 +180,30 @@ pub const BUILTIN_COMMANDS: &[(&str, &str)] = &[
     ("session", "Show session file, tokens and cost"),
     ("todo", "Show the agent's todo list"),
     ("context", "Show loaded context files, skills and templates"),
+    (
+        "agents",
+        "List subagents the model can start with the task tool",
+    ),
+    (
+        "jobs",
+        "List background jobs, or /jobs kill <id> to stop one",
+    ),
+    (
+        "verify",
+        "Verify the task's changes now: /verify [targeted|full] [baseline]",
+    ),
+    (
+        "state",
+        "Show the task plan, acceptance criteria and evidence",
+    ),
+    (
+        "undo",
+        "Revert the agent's newest file change: /undo [list|force]",
+    ),
+    (
+        "router",
+        "Model routing, fallbacks and provider health: /router [on|off|classify <text>]",
+    ),
     ("copy", "Print the last assistant reply"),
     ("clear", "Clear the screen (TUI)"),
     ("quit", "Exit"),
@@ -211,6 +237,10 @@ pub struct Runtime {
     pub context_files: Vec<ContextFile>,
     pub skills: Vec<Skill>,
     pub templates: Vec<PromptTemplate>,
+    /// Subagent definitions the `task` tool offers (also listed by `/agents`).
+    pub agents: Vec<AgentDef>,
+    /// Agent definition files that were skipped, with the reason.
+    pub agent_warnings: Vec<String>,
     pub system_prompt: String,
     folder_map: Option<String>,
     custom_prompt: Option<String>,
@@ -255,9 +285,6 @@ impl Runtime {
         };
 
         let mut tools = builtin_tools();
-        if let Some(only) = &opts.tools {
-            tools.retain(|t| only.iter().any(|n| n == t.name()));
-        }
         let secrets = secret_env_names(&registry);
         let mut ctx = ToolContext::new(&cwd);
         let mut redactor = Redactor::from_env(&secrets);
@@ -271,6 +298,7 @@ impl Runtime {
         if let Some(sh) = &settings.shell_path {
             ctx.shell = sh.clone();
         }
+        ctx.lsp = crate::lsp::LspPool::new(&cwd, settings.lsp.clone(), ctx.secret_env.to_vec());
         let role = match opts.role.as_deref() {
             None | Some("") | Some("none") => None,
             Some(r) => Some(RoleProfile::load(r, &cwd).ok_or_else(|| {
@@ -329,6 +357,67 @@ impl Runtime {
             let nav = crate::nav::build_workspace_map(&cwd, 3, 500);
             (!nav.compact_map.is_empty()).then_some(nav.compact_map)
         };
+        ctx.guides_seen = Arc::new(Mutex::new(crate::repo::notes::GuideTracker::with_base(
+            context_files.iter().map(|f| f.path.clone()),
+        )));
+        let (agents, agent_warnings) = load_agents(&agent_dir, &cwd, !opts.no_project_config);
+        if settings.subagents.enabled {
+            let resolve_model: Option<ModelResolver> = if provider_override {
+                None
+            } else {
+                let dir = agent_dir.clone();
+                Some(Arc::new(move |spec: &str| {
+                    let reg = ModelRegistry::load(&dir)?;
+                    let m = reg.find(spec)?;
+                    let p = build_provider(&reg, &m, &dir)?;
+                    Ok((m, p))
+                }))
+            };
+            let env = SubagentEnv {
+                agents: agents.clone(),
+                context_files: context_files.clone(),
+                skills: skills.clone(),
+                folder_map: folder_map.clone(),
+                max_turns: settings.subagents.max_turns,
+                max_parallel: settings.subagents.max_parallel,
+                resolve_model,
+            };
+            if settings.parallel.enabled {
+                tools.push(crate::tools::parallel::tool(
+                    env.clone(),
+                    settings.parallel.clone(),
+                ));
+            }
+            tools.push(Arc::new(TaskTool::new(env)));
+        }
+        if let Some(only) = &opts.tools {
+            tools.retain(|t| only.iter().any(|n| n == t.name()));
+        }
+        // Dynamic loading: an explicit --tools list is sent as given.
+        let loading = if opts.tools.is_some() {
+            crate::tools::loading::LoadingSettings {
+                dynamic: false,
+                core: None,
+            }
+        } else {
+            settings.tools.clone()
+        };
+        let tool_set = crate::tools::loading::ToolSet::new(&loading, &tools);
+        if tool_set.is_dynamic() {
+            let ts = crate::tools::loading::ToolSearchTool::new(tool_set.clone(), &tools);
+            tools.push(Arc::new(ts));
+        }
+        ctx.tool_set = tool_set;
+        ctx.engine = Arc::new(settings.engine.clone());
+        ctx.context = Arc::new(settings.context.clone());
+        ctx.verify = Arc::new(settings.verify.clone());
+        ctx.stop = Arc::new(settings.stop.clone());
+        ctx.router = Arc::new(build_router(
+            &settings.router,
+            &registry,
+            &agent_dir,
+            opts.provider_override.clone(),
+        ));
         let mut rt = Self {
             settings,
             registry,
@@ -346,6 +435,8 @@ impl Runtime {
             context_files,
             skills,
             templates,
+            agents,
+            agent_warnings,
             system_prompt: String::new(),
             folder_map,
             custom_prompt: opts.system_prompt,
@@ -356,6 +447,7 @@ impl Runtime {
             sessions_root: dir,
         };
         rt.auto_compaction = rt.settings.compaction.enabled;
+        rt.restore_task_state();
         rt.rebuild_prompt();
         rt.usage = rt.session_usage();
         Ok(rt)
@@ -370,11 +462,8 @@ impl Runtime {
     }
 
     pub fn rebuild_prompt(&mut self) {
-        let specs: Vec<_> = self
-            .tools
-            .iter()
-            .map(|t| crate::tools::spec(t.as_ref()))
-            .collect();
+        let specs = crate::tools::loading::active_specs(&self.tools, &self.ctx.tool_set);
+        let deferred = crate::tools::loading::deferred_index(&self.tools, &self.ctx.tool_set);
         let scoped_skills: Vec<_> = self.active_skills().into_iter().cloned().collect();
         self.system_prompt = build_system_prompt(&PromptInputs {
             cwd: &self.cwd,
@@ -387,6 +476,7 @@ impl Runtime {
             append: self.append_prompt.as_deref(),
             folder_map: self.folder_map.as_deref(),
             model_name: &self.model.name,
+            deferred: &deferred,
         });
     }
 
@@ -394,12 +484,61 @@ impl Runtime {
         let mut u = Usage::default();
         if let Ok(s) = self.session.lock() {
             for m in s.all_messages() {
-                if let Message::Assistant(a) = m {
-                    u.add(&a.usage);
+                match m {
+                    Message::Assistant(a) => u.add(&a.usage),
+                    Message::ToolResult(r) => {
+                        if let Some(sub) = crate::subagent::subagent_usage(r.details.as_ref()) {
+                            u.add(&sub);
+                        }
+                    }
+                    Message::User(_) => {}
                 }
             }
         }
         u
+    }
+
+    /// Whether the `task` tool is available in this session.
+    pub fn subagents_enabled(&self) -> bool {
+        self.tools.iter().any(|t| t.kind() == ToolKind::Delegate)
+    }
+
+    fn agents_text(&self) -> String {
+        let mut s = String::new();
+        if !self.subagents_enabled() {
+            s.push_str("The task tool is off (settings subagents.enabled is false, or --tools left it out).\n\n");
+        }
+        s.push_str("Subagents the model can start with the task tool:\n");
+        for d in &self.agents {
+            let mode = d.mode.map_or("inherit", |m| m.as_str());
+            let role = d.role.as_deref().unwrap_or("inherit");
+            let tools = d
+                .tools
+                .as_ref()
+                .map_or_else(|| "all tools".to_string(), |t| t.join(", "));
+            s.push_str(&format!(
+                "  {:<16} {:<8} mode {:<9} role {:<16} {}\n      {}\n",
+                d.name,
+                d.source.as_str(),
+                mode,
+                role,
+                tools,
+                d.description
+            ));
+        }
+        s.push_str(&format!(
+            "\nAt most {} run at once, {} turns each. A subagent's mode is never looser than yours, and only god-mode or a session without a role can start another role.\nAdd agents in {} or .ohmyfave/agents/<name>.md.",
+            self.settings.subagents.max_parallel.clamp(1, 16),
+            self.settings.subagents.max_turns.min(self.settings.max_turns),
+            self.agent_dir.join("agents").join("<name>.md").display()
+        ));
+        if !self.agent_warnings.is_empty() {
+            s.push_str("\n\nSkipped agent files:\n");
+            for w in &self.agent_warnings {
+                s.push_str(&format!("  {w}\n"));
+            }
+        }
+        s.trim_end().to_string()
     }
 
     pub fn mode(&self) -> Mode {
@@ -454,6 +593,16 @@ impl Runtime {
         }
         self.ctx.redactor = Arc::new(redactor);
         self.ctx.secret_env = Arc::new(secrets);
+        let override_provider = self.provider_override.then(|| self.provider.clone());
+        self.ctx.router = Arc::new(
+            build_router(
+                &self.settings.router,
+                &self.registry,
+                &self.agent_dir,
+                override_provider,
+            )
+            .with_state_of(&self.ctx.router),
+        );
 
         let canonical = switch_to_provider
             .and_then(|p| self.registry.canonical_provider_name(p).map(str::to_string));
@@ -524,11 +673,19 @@ impl Runtime {
         let provider = self.provider.clone();
         let settings = self.settings.compaction.clone();
         let session = self.session.clone();
+        let guides = self.ctx.guides_seen.clone();
+        let task = self.ctx.task.clone();
+        let observations = self.ctx.observations.clone();
+        let router = self.ctx.router.clone();
         Some(Arc::new(
             move |messages: &[Message], model: &ModelInfo, abort: &AbortSignal| {
                 let provider = provider.clone();
+                let router = router.clone();
                 let settings = settings.clone();
                 let session = session.clone();
+                let guides = guides.clone();
+                let task = task.clone();
+                let observations = observations.clone();
                 let messages = messages.to_vec();
                 let model = model.clone();
                 let abort = abort.clone();
@@ -536,8 +693,9 @@ impl Runtime {
                     if !should_compact(&messages, &model, &settings) {
                         return None;
                     }
-                    let c = compaction::compact(
-                        provider.as_ref(),
+                    let mut c = compact_routed(
+                        &router,
+                        &provider,
                         &model,
                         &messages,
                         settings.keep_recent_tokens,
@@ -546,7 +704,15 @@ impl Runtime {
                     )
                     .await
                     .ok()??;
+                    append_task_state(&mut c.summary, &task);
                     record_compaction(&session, &messages, &c).ok()?;
+                    if let Ok(mut o) = observations.lock() {
+                        o.reset_visibility();
+                    }
+                    // Nested guides shown in tool results were summarized away.
+                    if let Ok(mut g) = guides.lock() {
+                        g.reset();
+                    }
                     let mut out = vec![crate::session::summary_message(&c.summary)];
                     out.extend_from_slice(&messages[c.cut..]);
                     Some(CompactionOutcome {
@@ -685,7 +851,55 @@ impl Runtime {
             .await;
         self.is_running = false;
         self.usage.add(&out.usage);
+        self.persist_task_state();
         out
+    }
+
+    /// Writes the task state to the session when it changed.
+    pub fn persist_task_state(&self) {
+        let Ok(st) = self.ctx.task.lock() else { return };
+        if !st.has_progress() {
+            return;
+        }
+        let Ok(data) = serde_json::to_value(&*st) else {
+            return;
+        };
+        // The turn counter alone is not worth an entry.
+        let without_turn = |v: &Value| {
+            let mut v = v.clone();
+            v["turn"] = Value::Null;
+            v
+        };
+        if let Ok(mut s) = self.session.lock()
+            && s.latest_custom(crate::state::CUSTOM_TYPE)
+                .map(|v| without_turn(&v))
+                != Some(without_turn(&data))
+        {
+            let _ = s.append(EntryData::Custom {
+                custom_type: crate::state::CUSTOM_TYPE.into(),
+                data,
+            });
+        }
+    }
+
+    /// Loads the task state saved on the active branch (or starts empty).
+    fn restore_task_state(&self) {
+        let saved = self
+            .session
+            .lock()
+            .ok()
+            .and_then(|s| s.latest_custom(crate::state::CUSTOM_TYPE))
+            .and_then(|v| serde_json::from_value::<crate::state::TaskState>(v).ok())
+            .unwrap_or_default();
+        if let Ok(mut t) = self.ctx.todos.lock() {
+            *t = saved.as_todos();
+        }
+        if let Ok(mut st) = self.ctx.task.lock() {
+            *st = saved;
+        }
+        if let Ok(mut o) = self.ctx.observations.lock() {
+            *o = crate::budget::ObservationStore::default();
+        }
     }
 
     /// Compacts the current context now. Returns `None` when there is too little to compact.
@@ -701,8 +915,9 @@ impl Runtime {
             .keep_recent_tokens
             .min((context_tokens(&messages) / 3) as u32)
             .max(1000);
-        let Some(c) = compaction::compact(
-            self.provider.as_ref(),
+        let Some(mut c) = compact_routed(
+            &self.ctx.router,
+            &self.provider,
             &self.model,
             &messages,
             keep,
@@ -713,8 +928,13 @@ impl Runtime {
         else {
             return Ok(None);
         };
+        append_task_state(&mut c.summary, &self.ctx.task);
         record_compaction(&self.session, &messages, &c)?;
+        if let Ok(mut o) = self.ctx.observations.lock() {
+            o.reset_visibility();
+        }
         self.usage.add(&c.usage);
+        self.reset_guides();
         Ok(Some(c))
     }
 
@@ -729,6 +949,11 @@ impl Runtime {
         if let Ok(mut t) = self.ctx.todos.lock() {
             t.clear();
         }
+        // A new conversation does not know about the old one's background
+        // jobs; dropping the table stops them.
+        self.ctx.jobs = crate::tools::jobs::JobTable::new();
+        self.reset_guides();
+        self.restore_task_state();
         Ok(())
     }
 
@@ -736,7 +961,15 @@ impl Runtime {
         let s = Session::open(path)?;
         self.session = Arc::new(Mutex::new(s));
         self.usage = self.session_usage();
+        self.reset_guides();
+        self.restore_task_state();
         Ok(())
+    }
+
+    fn reset_guides(&self) {
+        if let Ok(mut g) = self.ctx.guides_seen.lock() {
+            g.reset();
+        }
     }
 
     pub fn sessions(&self) -> Vec<crate::session::SessionInfo> {
@@ -753,6 +986,7 @@ impl Runtime {
             .fork(&dir, before)?;
         let path = forked.path.clone().unwrap_or_default();
         self.session = Arc::new(Mutex::new(forked));
+        self.restore_task_state();
         Ok(path)
     }
 
@@ -787,7 +1021,9 @@ impl Runtime {
             "totalMessages": msgs.len(),
             "tokens": {"input": self.usage.input, "output": self.usage.output, "cacheRead": self.usage.cache_read, "cacheWrite": self.usage.cache_write, "total": self.usage.total_tokens},
             "cost": self.usage.cost.total,
-            "contextUsage": {"tokens": ctx, "contextWindow": self.model.context_window, "percent": if self.model.context_window > 0 { (ctx * 100 / u64::from(self.model.context_window)).min(100) } else { 0 }}
+            "contextUsage": {"tokens": ctx, "contextWindow": self.model.context_window, "percent": if self.model.context_window > 0 { (ctx * 100 / u64::from(self.model.context_window)).min(100) } else { 0 }},
+            "contextBudget": self.ctx.observations.lock().map(|o| json!({"maskedObservations": o.masked_count(), "tokensSavedByMasking": o.saved_tokens})).unwrap_or(Value::Null),
+            "taskState": self.ctx.task.lock().ok().filter(|t| !t.is_empty()).map(|t| t.digest())
         })
     }
 
@@ -821,6 +1057,126 @@ impl Runtime {
                     "Model set to {}/{}",
                     self.model.provider, self.model.id
                 ))
+            }
+            "agents" => info(self.agents_text()),
+            "state" => info(
+                self.ctx
+                    .task
+                    .lock()
+                    .map(|t| t.render())
+                    .ok()
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| "No task state yet.".into()),
+            ),
+            "verify" => {
+                let mut a = json!({});
+                for w in args.split_whitespace() {
+                    match w {
+                        "targeted" | "full" => a["scope"] = json!(w),
+                        "baseline" => a["baseline"] = json!(true),
+                        "lint" => a["lint"] = json!(true),
+                        _ => {}
+                    }
+                }
+                if crate::tools::verify::changed_files(&a, &self.ctx).is_empty() {
+                    return info("Nothing to verify: no files were changed in this task.".into());
+                }
+                let r = crate::tools::verify::run_verification(&a, &self.ctx, abort, &|_| {}).await;
+                self.persist_task_state();
+                info(r.render())
+            }
+            "router" => {
+                let r = &self.ctx.router;
+                match args
+                    .split_once(char::is_whitespace)
+                    .map_or((args, ""), |(a, b)| (a, b.trim()))
+                {
+                    ("", _) => info(r.render(&self.model)),
+                    ("on", _) => {
+                        r.set_enabled(true);
+                        info("Model router on: requests are routed by task class.".into())
+                    }
+                    ("off", _) => {
+                        r.set_enabled(false);
+                        info(format!(
+                            "Model router off: every request uses {}.",
+                            crate::router::spec_of(&self.model)
+                        ))
+                    }
+                    ("classify", text) if !text.is_empty() => {
+                        let c = crate::router::classify(text);
+                        let p = r.settings().profile_for(c.class);
+                        info(format!(
+                            "{} → {} profile ({}): {}",
+                            c.class.as_str(),
+                            p.as_str(),
+                            r.chain(p, &self.model).0.join(" → "),
+                            c.reasons.join("; ")
+                        ))
+                    }
+                    _ => info("Usage: /router [on|off|classify <text>]".into()),
+                }
+            }
+            "undo" => {
+                if self.is_running {
+                    return info("Wait for the current run to finish before /undo.".into());
+                }
+                if args == "list" {
+                    return info(crate::tools::undo::render_list(&self.ctx));
+                }
+                if !args.is_empty() && args != "force" {
+                    return info("Usage: /undo [list|force]".into());
+                }
+                match crate::tools::undo::undo_last(&self.ctx, args == "force", false) {
+                    Ok((msg, details)) => {
+                        let files: Vec<String> = ["restored", "deleted", "overwritten"]
+                            .iter()
+                            .flat_map(|k| details[*k].as_array().cloned().unwrap_or_default())
+                            .filter_map(|v| v.as_str().map(String::from))
+                            .collect();
+                        if let Ok(mut st) = self.ctx.task.lock() {
+                            st.record_edit(&files);
+                            st.decisions.push(format!(
+                                "the user reverted change #{} with /undo ({})",
+                                details["change"],
+                                files.join(", ")
+                            ));
+                        }
+                        self.persist_task_state();
+                        info(format!(
+                            "{msg}\nThe agent must read these files again before editing them."
+                        ))
+                    }
+                    Err(e) => info(e),
+                }
+            }
+            "jobs" => {
+                let mut parts = args.split_whitespace();
+                match (
+                    parts.next(),
+                    parts.next().and_then(|n| n.parse::<u32>().ok()),
+                ) {
+                    (Some("kill"), Some(id)) => self
+                        .ctx
+                        .jobs
+                        .kill(id)
+                        .map_or_else(|e| Err(AgentError::Invalid(e)), info),
+                    (Some("kill"), None) => info("Usage: /jobs kill <id>".into()),
+                    _ => {
+                        let list = self.ctx.jobs.list();
+                        if list.is_empty() {
+                            return info("No background jobs.".into());
+                        }
+                        let mut s = String::from("Background jobs:\n");
+                        for j in list {
+                            s.push_str(&format!(
+                                "  {:>3}  {:<22} {:>5}s  {}\n",
+                                j.id, j.state, j.seconds, j.command
+                            ));
+                        }
+                        info(s.trim_end().to_string())
+                    }
+                }
             }
             "models" => {
                 let mut s = String::from("Models (use /model provider/id):\n");
@@ -1317,6 +1673,7 @@ impl Runtime {
                 if let Ok(mut s) = self.session.lock() {
                     s.set_leaf(parent.as_deref())?;
                 }
+                self.restore_task_state();
                 Ok(CommandResult::Prompt(text))
             }
             "tree" => {
@@ -1472,6 +1829,19 @@ impl Runtime {
     }
 }
 
+/// Appends the structured task state to a compaction summary, so the
+/// plan, criteria, decisions, files and checks survive it verbatim.
+fn append_task_state(summary: &mut String, task: &Mutex<crate::state::TaskState>) {
+    if let Ok(st) = task.lock()
+        && !st.is_empty()
+    {
+        summary.push_str(&format!(
+            "\n\n<task-state>\nStructured state kept by the harness (authoritative):\n{}\n</task-state>",
+            st.render()
+        ));
+    }
+}
+
 fn record_compaction(
     session: &Arc<Mutex<Session>>,
     messages: &[Message],
@@ -1498,6 +1868,61 @@ fn record_compaction(
     Ok(())
 }
 
+/// Compaction through the router (`summarize` class: a small model when
+/// one is configured or derived), falling back along the chain and
+/// finally to the selected model.
+async fn compact_routed(
+    router: &Arc<crate::router::Router>,
+    provider: &Arc<dyn Provider>,
+    model: &ModelInfo,
+    messages: &[Message],
+    keep_recent_tokens: u32,
+    instructions: Option<&str>,
+    abort: &AbortSignal,
+) -> Result<Option<compaction::Compacted>> {
+    let scope = crate::router::RouteScope {
+        class: Some(crate::router::TaskClass::Summarize),
+        ..Default::default()
+    };
+    let route = router.route(&crate::router::RouteQuery {
+        class: crate::router::TaskClass::Summarize,
+        current: model,
+        current_provider: provider,
+        input_tokens: context_tokens(messages),
+        run_spent_usd: 0.0,
+        run_budget_usd: None,
+        escalate: 0,
+        scope: &scope,
+    })?;
+    let n = route.candidates.len();
+    for (i, c) in route.candidates.iter().enumerate() {
+        let started = std::time::Instant::now();
+        match compaction::compact(
+            c.provider.as_ref(),
+            &c.model,
+            messages,
+            keep_recent_tokens,
+            instructions,
+            abort,
+        )
+        .await
+        {
+            Ok(out) => {
+                let usage = out.as_ref().map(|o| o.usage).unwrap_or_default();
+                router.record_success(&c.model, started.elapsed(), &usage);
+                return Ok(out);
+            }
+            Err(e) => {
+                router.record_failure(&c.model, &e);
+                if i + 1 == n || abort.is_aborted() || !crate::router::fallback_worthy(&e) {
+                    return Err(e);
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
 fn build_provider(
     registry: &ModelRegistry,
     model: &ModelInfo,
@@ -1518,23 +1943,85 @@ fn build_provider(
     )
 }
 
+/// Models tried first, best first: the default model and the pool an
+/// independent review model is picked from.
+const PREFERRED_MODELS: &[&str] = &[
+    "anthropic/claude-sonnet-4-5",
+    "openai/gpt-5",
+    "openai-codex/gpt-5-codex",
+    "google/gemini-2.5-pro",
+    "opencode/claude-sonnet-4-5",
+    "commandcode/claude-sonnet-4-5",
+    "github-copilot/gpt-4.1",
+    "openrouter/anthropic/claude-sonnet-4.5",
+    "xai/grok-4",
+    "deepseek/deepseek-chat",
+    "groq/moonshotai/kimi-k2-instruct",
+    "mistral/codestral-latest",
+    "cerebras/qwen-3-coder-480b",
+];
+
+/// The model router for this session: models from connected providers
+/// only, built on demand. With a provider override (tests) every model
+/// is served by that provider.
+fn build_router(
+    settings: &crate::router::RouterSettings,
+    registry: &ModelRegistry,
+    agent_dir: &Path,
+    override_provider: Option<Arc<dyn Provider>>,
+) -> crate::router::Router {
+    use std::collections::HashMap;
+    let mut connected: HashMap<String, bool> = HashMap::new();
+    let mut is_connected = |m: &ModelInfo| -> bool {
+        *connected.entry(m.provider.clone()).or_insert_with(|| {
+            m.api == crate::model::Api::Scripted
+                || crate::auth::resolve_auth(registry, &m.provider, agent_dir)
+                    .source
+                    .is_connected()
+        })
+    };
+    let catalog: Vec<ModelInfo> = registry
+        .models()
+        .iter()
+        .filter(|m| is_connected(m))
+        .cloned()
+        .collect();
+    let review_pool: Vec<String> = PREFERRED_MODELS
+        .iter()
+        .filter_map(|s| registry.find(s).ok())
+        .filter(|m| is_connected(m))
+        .map(|m| crate::router::spec_of(&m))
+        .collect();
+    let ok: std::collections::HashSet<String> = connected
+        .into_iter()
+        .filter_map(|(p, c)| c.then_some(p))
+        .collect();
+    let reg = registry.clone();
+    let dir = agent_dir.to_path_buf();
+    let factory: crate::router::ModelFactory = Arc::new(move |spec: &str| {
+        let m = reg.find(spec)?;
+        if let Some(p) = &override_provider {
+            return Ok((m, p.clone()));
+        }
+        let connected = ok.contains(&m.provider)
+            || crate::auth::resolve_auth(&reg, &m.provider, &dir)
+                .source
+                .is_connected();
+        if !connected {
+            return Err(AgentError::Config(format!(
+                "no credentials for provider {} (/login {})",
+                m.provider, m.provider
+            )));
+        }
+        let p = build_provider(&reg, &m, &dir)?;
+        Ok((m, p))
+    });
+    crate::router::Router::new(settings.clone(), Some(factory), catalog, review_pool)
+}
+
 /// First model with an available key/OAuth token, else the offline scripted model.
 fn default_model(registry: &ModelRegistry, agent_dir: &Path) -> ModelInfo {
-    for spec in [
-        "anthropic/claude-sonnet-4-5",
-        "openai/gpt-5",
-        "openai-codex/gpt-5-codex",
-        "google/gemini-2.5-pro",
-        "opencode/claude-sonnet-4-5",
-        "commandcode/claude-sonnet-4-5",
-        "github-copilot/gpt-4.1",
-        "openrouter/anthropic/claude-sonnet-4.5",
-        "xai/grok-4",
-        "deepseek/deepseek-chat",
-        "groq/moonshotai/kimi-k2-instruct",
-        "mistral/codestral-latest",
-        "cerebras/qwen-3-coder-480b",
-    ] {
+    for spec in PREFERRED_MODELS.iter().copied() {
         if let Ok(m) = registry.find(spec)
             && resolve_api_key(registry, &m.provider, agent_dir).is_some()
         {

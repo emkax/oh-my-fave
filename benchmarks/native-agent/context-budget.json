@@ -1,0 +1,13 @@
+{
+  "cumulativeInputTokens": {
+    "maskingAt30kWithDedupe": 1282298,
+    "noMaskingNoDedupe": 5394935
+  },
+  "editsSucceeded": {
+    "masking": 10,
+    "noMasking": 10
+  },
+  "estimator": "chars / 4 + 4 per message, summed over every request the provider received",
+  "reductionPercent": 76.0,
+  "scenario": "51 model requests: 40 reads of 300-line files (15 repeated), 10 edits, scripted model"
+}

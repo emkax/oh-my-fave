@@ -379,6 +379,8 @@ pub struct App {
     pub palette_sel: usize,
     pub retry: Option<String>,
     pub compacting: bool,
+    /// The session's tools, for card summaries when a transcript is reloaded.
+    pub tools: Vec<std::sync::Arc<dyn crate::tools::Tool>>,
     last_ctrl_c: Option<Instant>,
     current_assistant: Option<usize>,
 }
@@ -408,6 +410,7 @@ impl App {
             palette_sel: 0,
             retry: None,
             compacting: false,
+            tools: crate::tools::builtin_tools(),
             last_ctrl_c: None,
             current_assistant: None,
         }
@@ -421,6 +424,7 @@ impl App {
                 .filter(|m| m.role() == "user")
                 .map(Message::plain_text),
         );
+        app.tools = rt.tools.clone();
         app.load_messages(&msgs);
         app.sync(rt);
         app.todos = rt.ctx.todos.lock().map(|t| t.clone()).unwrap_or_default();
@@ -513,7 +517,8 @@ impl App {
                     }
                     for tc in a.tool_calls() {
                         let r = results.get(tc.id.as_str());
-                        let summary = crate::tools::builtin_tools()
+                        let summary = self
+                            .tools
                             .iter()
                             .find(|t| t.name() == tc.name)
                             .map_or_else(|| tc.name.clone(), |t| t.summary(&tc.arguments));
@@ -699,7 +704,7 @@ impl App {
             }
             AgentEvent::ToolExecutionEnd { call, result } => {
                 let text = result.text();
-                if call.name == "todo"
+                if (call.name == "todo" || call.name == "plan")
                     && let Some(list) = result.details.as_ref().and_then(|d| d.get("todos"))
                     && let Ok(t) = serde_json::from_value::<Vec<TodoItem>>(list.clone())
                 {
@@ -796,11 +801,39 @@ impl App {
                     self.notice(NoticeLevel::Warn, "Stopped.");
                 } else if let Some(e) = error
                     && !e.contains("max_turns")
+                    && !e.contains("stop controller")
                 {
                     self.notice(NoticeLevel::Error, e);
                 }
             }
             AgentEvent::AgentSettled { .. } => self.running = false,
+            AgentEvent::Verification {
+                status,
+                round,
+                summary,
+            } => {
+                use crate::agent::CompletionStatus as S;
+                let level = match status {
+                    S::Verified | S::NoChanges => NoticeLevel::Info,
+                    S::Failed => NoticeLevel::Error,
+                    _ => NoticeLevel::Warn,
+                };
+                // Stops already arrive as a notice.
+                if !matches!(status, S::NoChanges | S::Stopped) {
+                    let r = if round > 0 {
+                        format!(" (round {round})")
+                    } else {
+                        String::new()
+                    };
+                    self.notice(
+                        level,
+                        format!(
+                            "Verification {}{r}: {summary}",
+                            status.as_str().replace('_', " ")
+                        ),
+                    );
+                }
+            }
         }
     }
 

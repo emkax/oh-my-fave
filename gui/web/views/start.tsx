@@ -124,7 +124,7 @@ export function StartView(): JSX.Element {
     },
     {
       title: 'Put specialists to work',
-      body: 'Launch a role agent (guarded Pi) or run /feature or /implement. Each role only writes inside its ticket scope.',
+      body: 'Launch a role agent (native Rust agent or guarded Pi, per Settings) or run /feature or /implement. Each role only writes inside its ticket scope.',
       done: (roleRuns ?? []).some((r) => r.role !== 'project-manager') || wf.some((r) => ['feature', 'implement', 'debug', 'refactor'].includes(r.resolved_command)),
       cli: 'ohmyfave workflows run --dir=. --role=god-mode /feature -- "<brief>"',
       action: { label: 'Open Agents', run: () => showManager('agents') },

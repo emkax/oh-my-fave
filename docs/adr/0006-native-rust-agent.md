@@ -21,7 +21,7 @@ Add a new workspace crate `crates/harness-agent` with a binary `ohmyfave-agent`:
 | Area | Design |
 |---|---|
 | Providers | Streaming Anthropic Messages and OpenAI-compatible Chat Completions (OpenAI, OpenRouter, Groq, xAI, Mistral, DeepSeek, Ollama, LM Studio, vLLM) over `reqwest` + a hand-written SSE parser. A scripted offline provider for tests and demos. Bounded retry with backoff that honors `retry-after`. |
-| Tools | `read`, `write`, `edit` (multi-edit, unique-match rule, unified diff), `bash` (process group, timeout, streamed output, kill on abort), `grep`, `find`, `ls` (gitignore-aware walker), `todo`. Output truncation with explicit markers. |
+| Tools | `read`, `write`, `edit` (multi-edit, unique-match rule, unified diff), `bash` (process group, timeout, streamed output, kill on abort), `grep`, `find`, `ls` (gitignore-aware walker), `todo`. Output truncation with explicit markers. Extended by [ADR-0009](0009-native-agent-subagents-and-tools.md) with `apply_patch`, `web_fetch`, background jobs and the `task` subagent tool. |
 | Permission gate | Every tool call passes a gate before it runs: workspace confinement (realpath, no symlink escape), protected paths (`.git/`, `.harness*/`, `config/roles|mcp/`, secrets), role write globs, a shell risk classifier (blocks destructive and exfiltration commands, asks for risky ones), and modes `plan` (read-only), `ask`, `auto-edit`, `yolo`. Denials go back to the model as tool errors. |
 | Agent loop | Streaming turns; read-only tool calls in one assistant message run in parallel, mutating ones run in order; steering queue (inject between tool calls) and follow-up queue (after the run); abort; max-turn budget; typed events. |
 | Sessions | Pi-style JSONL tree (`id`/`parentId`), resume, branch to any entry, fork to a new file, export to Markdown. |
@@ -36,15 +36,15 @@ Add a new workspace crate `crates/harness-agent` with a binary `ohmyfave-agent`:
 
 ## Build and disk policy
 
-The operator asked not to run Rust builds that grow the SSD. This host has no swap, so `/dev/shm` (tmpfs) is RAM only. All builds of this crate use:
+The operator asked not to run Rust builds that grow the SSD. This host has no swap, so `/dev/shm` (tmpfs) is RAM only. All builds of this crate use `scripts/ram-cargo-env.sh` (Linux) or `scripts/low-disk-cargo-env.ps1` (Windows):
 
 ```sh
-export CARGO_TARGET_DIR=/dev/shm/ohmyfave-target
-export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+source scripts/ram-cargo-env.sh   # CARGO_TARGET_DIR on tmpfs, CARGO_INCREMENTAL=0, debug info off
 cargo test -p harness-agent --offline
+ram_cargo_clean
 ```
 
-Only `harness-agent` is built (no `--workspace`), with no debug info and no incremental cache, and the target dir is deleted at the end. Nothing is written to `target/` in the repository.
+Only `harness-agent` is built (no `--workspace`), with no debug info and no incremental cache, and the target dir is deleted at the end. Nothing is written to `target/` in the repository. Measured cost (cold debug build 23.9 s and 429 MB, debug + tests 515 MB instead of 1.7 GB with Cargo defaults) is in the [crate README](../../crates/harness-agent/README.md#build-cost).
 
 ## Alternatives considered
 

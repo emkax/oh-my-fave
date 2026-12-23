@@ -16,9 +16,10 @@ import {
   workflowsTab,
 } from '../state.ts';
 import { CliLine, Empty, ErrorBox, humanize, Icon, Loading, RoleChip, StateBadge, timeAgo, useApi } from '../ui.tsx';
+import { stateTone, statusInfo, UNFINISHED_STATES } from '../status.ts';
 import { ViewHeader } from './common.tsx';
 
-const ACTIVE = new Set(['queued', 'running', 'verifying', 'waiting_input', 'waiting_approval', 'paused']);
+const ACTIVE = UNFINISHED_STATES;
 const FILTERS: Array<[string, string, (r: WorkflowRun) => boolean]> = [
   ['all', 'All', () => true],
   ['attention', 'Needs you', (r) => r.state === 'waiting_approval' || r.state === 'waiting_input'],
@@ -78,8 +79,8 @@ function RunInspector({ runId }: { runId: string }): JSX.Element {
         <div class="row gap wrap">
           <code class="big">/{run.resolved_command}</code>
           {run.wf_id ? <span class="tag">{run.wf_id}</span> : null}
-          <StateBadge state={run.state} />
-          {run.verdict && run.verdict !== 'pending' ? <StateBadge state={run.verdict} label={`Verdict: ${humanize(run.verdict)}`} /> : null}
+          <StateBadge state={run.state} kind="workflow" />
+          {run.verdict && run.verdict !== 'pending' ? <StateBadge state={run.verdict} kind="verdict" label={`Verdict: ${statusInfo(run.verdict, 'verdict').label}`} /> : null}
         </div>
         <div class="row gap wrap muted small">
           <RoleChip role={role} />
@@ -88,7 +89,7 @@ function RunInspector({ runId }: { runId: string }): JSX.Element {
           {run.updated_at ? <span>updated {timeAgo(run.updated_at)}</span> : null}
         </div>
       </div>
-      {run.summary ? <div class="summary">{run.summary}</div> : null}
+      {run.summary ? <div class={`summary tone-line-${stateTone(run.state, 'workflow')}`}>{run.summary}</div> : null}
       {run.error ? <ErrorBox error={run.error} /> : null}
       <RunActions run={run} />
       {run.normalized_args ? (
@@ -116,14 +117,14 @@ function RunInspector({ runId }: { runId: string }): JSX.Element {
       <div class="section-title">Stages</div>
       <ol class="stages">
         {(run.stages ?? []).map((s) => (
-          <li key={s.id} class={`stage tone-line-${s.status}`}>
+          <li key={s.id} class={`stage tone-line-${stateTone(s.status, 'stage')}`}>
             <Icon name={STAGE_ICON[s.kind] ?? 'circle-large-outline'} class="muted" />
             <div class="grow">
               <div class="row gap">
                 <strong>{humanize(s.id)}</strong>
                 <span class="muted small">{s.kind}</span>
                 <span class="grow" />
-                <StateBadge state={s.status} />
+                <StateBadge state={s.status} kind="stage" />
               </div>
               {s.notes ? <div class="muted small">{s.notes}</div> : null}
               {s.artifact_paths?.length ? (
@@ -157,7 +158,7 @@ function RunInspector({ runId }: { runId: string }): JSX.Element {
       <div class="section-title">Timeline</div>
       <ol class="timeline">
         {events.map((e) => (
-          <li key={e.sequence}>
+          <li key={e.sequence} class={`ev-${stateTone(e.state, 'workflow')}`} title={`Run state after this event: ${statusInfo(e.state, 'workflow').label}`}>
             <span class="muted small nowrap">{new Date(e.timestamp).toLocaleTimeString()}</span>
             <span class="tag">{humanize(e.event_type)}</span>
             <span class="grow">{e.message}</span>
@@ -198,7 +199,7 @@ function RunsTab(): JSX.Element {
           <div key={r.run_id} class={`list-item ${sel === r.run_id ? 'active' : ''}`} onClick={() => (selectedWorkflowRun.value = r.run_id)}>
             <div class="row gap">
               <code>/{r.resolved_command}</code>
-              <StateBadge state={r.state} />
+              <StateBadge state={r.state} kind="workflow" />
               <span class="grow" />
               <span class="muted small">{timeAgo(r.created_at)}</span>
             </div>
@@ -382,7 +383,7 @@ export function WorkflowsSide(): JSX.Element {
           >
             <div class="row gap">
               <code>/{r.resolved_command}</code>
-              <StateBadge state={r.state} />
+              <StateBadge state={r.state} kind="workflow" />
               <span class="grow" />
               <span class="muted small">{timeAgo(r.created_at)}</span>
             </div>

@@ -1,0 +1,1 @@
+{ "name": "authapp", "scripts": { "test": "node --test tests" }, "type": "module" }

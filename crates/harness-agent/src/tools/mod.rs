@@ -2,12 +2,26 @@
 //! an async `execute`. The registry turns them into model tool specs.
 
 pub mod bash;
+pub mod code;
+pub mod diagnostics;
 pub mod edit;
+pub mod engine;
 pub mod find;
+pub mod git;
 pub mod grep;
+pub mod jobs;
+pub mod loading;
 pub mod ls;
+pub mod parallel;
+pub mod patch;
+pub mod plan;
 pub mod read;
+pub mod search;
+pub mod task;
 pub mod todo;
+pub mod undo;
+pub mod verify;
+pub mod web;
 pub mod write;
 
 use std::collections::HashMap;
@@ -30,6 +44,10 @@ pub enum ToolKind {
     Edit,
     /// Runs shell commands.
     Execute,
+    /// Sends a request to a host outside this machine (`web_fetch`).
+    Network,
+    /// Starts a subagent. Every call the subagent makes passes its own gate.
+    Delegate,
     /// Changes only agent-internal state (for example the todo list).
     Internal,
 }
@@ -115,6 +133,42 @@ pub struct ToolContext {
     pub default_timeout_secs: u64,
     /// Extra environment for shell commands (applied before secrets are removed).
     pub extra_env: Arc<Vec<(String, String)>>,
+    /// 0 for the main agent, 1 inside a subagent. Subagents cannot start subagents.
+    pub depth: u8,
+    /// Background shell jobs, shared with subagents. Dropping the last
+    /// reference kills every job still running.
+    pub jobs: Arc<jobs::JobTable>,
+    /// Repository index, built on first use and shared with subagents.
+    pub repo: Arc<crate::repo::RepoCache>,
+    /// Language servers, started on first use and shared with subagents.
+    pub lsp: Arc<crate::lsp::LspPool>,
+    /// Which tools' schemas are sent to the model (dynamic loading). Each
+    /// agent has its own; the default sends every tool.
+    pub tool_set: Arc<loading::ToolSet>,
+    /// Timeouts, retries and output limits around every tool call.
+    pub engine: Arc<engine::EngineSettings>,
+    /// Structured task state (plan, acceptance, files, checks, errors).
+    pub task: Arc<Mutex<crate::state::TaskState>>,
+    /// Full tool outputs for `recall`, dedupe and masking.
+    pub observations: Arc<Mutex<crate::budget::ObservationStore>>,
+    /// Token budget for what is sent to the model.
+    pub context: Arc<crate::budget::ContextSettings>,
+    /// Verification before completion. Off by default for a bare
+    /// context; the runtime turns it on from settings.
+    pub verify: Arc<crate::verify::VerifySettings>,
+    /// Loop, progress and budget limits for a run.
+    pub stop: Arc<crate::stop::StopSettings>,
+    /// AGENTS.md / CLAUDE.md files already in the model's context, so a
+    /// nested guide is added to a tool result only the first time.
+    pub guides_seen: Arc<Mutex<crate::repo::notes::GuideTracker>>,
+    /// Content of files before each change, for `undo` and `/undo`.
+    /// Shared with subagents, so their changes can be rolled back too.
+    pub journal: Arc<Mutex<crate::patch_intel::Journal>>,
+    /// Picks the model per request (shared with subagents: one health
+    /// table and one session spend). Off for a bare context.
+    pub router: Arc<crate::router::Router>,
+    /// How this agent constrains routing (class, pinned model, author).
+    pub route: crate::router::RouteScope,
 }
 
 /// Strips Windows extended-length verbatim prefixes (`\\?\` / `\\?\UNC\`) so canonical
@@ -141,7 +195,6 @@ impl ToolContext {
             .map(strip_verbatim_prefix)
             .unwrap_or(cwd);
         Self {
-            cwd,
             shell: default_shell(),
             redactor: Arc::new(Redactor::default()),
             secret_env: Arc::new(Vec::new()),
@@ -149,6 +202,25 @@ impl ToolContext {
             todos: Arc::new(Mutex::new(Vec::new())),
             default_timeout_secs: 120,
             extra_env: Arc::new(Vec::new()),
+            depth: 0,
+            jobs: jobs::JobTable::new(),
+            repo: crate::repo::RepoCache::new(&cwd),
+            lsp: crate::lsp::LspPool::new(&cwd, crate::lsp::LspSettings::default(), Vec::new()),
+            tool_set: loading::ToolSet::all(),
+            engine: Arc::new(engine::EngineSettings::default()),
+            task: Arc::new(Mutex::new(crate::state::TaskState::default())),
+            observations: crate::budget::ObservationStore::new(),
+            context: Arc::new(crate::budget::ContextSettings::default()),
+            verify: Arc::new(crate::verify::VerifySettings {
+                gate: false,
+                ..Default::default()
+            }),
+            stop: Arc::new(crate::stop::StopSettings::default()),
+            guides_seen: Arc::new(Mutex::new(crate::repo::notes::GuideTracker::default())),
+            journal: Arc::new(Mutex::new(crate::patch_intel::Journal::default())),
+            router: crate::router::Router::disabled(),
+            route: crate::router::RouteScope::default(),
+            cwd,
         }
     }
 
@@ -260,6 +332,29 @@ pub trait Tool: Send + Sync {
     fn preview(&self, _args: &Value, _ctx: &ToolContext) -> Option<String> {
         None
     }
+    /// Every absolute path this call reads or changes, for the permission
+    /// gate. `None` means "use the `path` / `file_path` / `filePath`
+    /// argument". Tools that touch several files (`apply_patch`) must list
+    /// all of them, or the gate cannot check them.
+    fn target_paths(&self, _args: &Value, _ctx: &ToolContext) -> Option<Vec<PathBuf>> {
+        None
+    }
+    /// The remote URL a network tool will contact, for the permission gate.
+    fn target_url(&self, _args: &Value) -> Option<String> {
+        None
+    }
+    /// The command line an execute tool will run, for the shell risk
+    /// classifier and command rules. `None` means "use the `command`
+    /// argument" (bash).
+    fn command_for_gate(&self, _args: &Value, _ctx: &ToolContext) -> Option<String> {
+        None
+    }
+    /// Whether this call may run at the same time as the other
+    /// parallel-safe calls in the same assistant message, given the
+    /// caller's permission mode. Default: only read tools.
+    fn parallel_safe(&self, _args: &Value, _mode: crate::permission::Mode) -> bool {
+        matches!(self.kind(), ToolKind::Read)
+    }
     fn execute<'a>(
         &'a self,
         args: Value,
@@ -267,6 +362,26 @@ pub trait Tool: Send + Sync {
         abort: &'a AbortSignal,
         progress: Progress<'a>,
     ) -> BoxFuture<'a, ToolOutput>;
+    /// Like `execute`, with access to the calling agent and its event and
+    /// approval channels. Only tools that start subagents need this; the
+    /// default calls `execute`.
+    fn execute_scoped<'a>(
+        &'a self,
+        args: Value,
+        scope: CallScope<'a>,
+    ) -> BoxFuture<'a, ToolOutput> {
+        self.execute(args, &scope.agent.ctx, scope.abort, scope.progress)
+    }
+}
+
+/// The calling agent and run, passed to `Tool::execute_scoped`.
+pub struct CallScope<'a> {
+    pub agent: &'a crate::agent::Agent,
+    pub call_id: &'a str,
+    pub events: &'a tokio::sync::mpsc::UnboundedSender<crate::agent::AgentEvent>,
+    pub approvals: &'a tokio::sync::mpsc::UnboundedSender<(String, crate::agent::ApprovalSender)>,
+    pub abort: &'a AbortSignal,
+    pub progress: Progress<'a>,
 }
 
 /// Streaming partial output (bash stdout) while a tool runs.
@@ -283,12 +398,23 @@ pub fn spec(t: &dyn Tool) -> ToolSpec {
 pub fn builtin_tools() -> Vec<Arc<dyn Tool>> {
     vec![
         Arc::new(read::ReadTool),
+        Arc::new(search::SearchTool),
+        Arc::new(code::CodeTool),
         Arc::new(write::WriteTool),
         Arc::new(edit::EditTool),
+        Arc::new(patch::ApplyPatchTool),
+        Arc::new(undo::UndoTool),
         Arc::new(bash::BashTool),
+        Arc::new(diagnostics::DiagnosticsTool),
+        Arc::new(verify::VerifyTool),
+        Arc::new(git::GitTool),
+        Arc::new(jobs::JobsTool),
         Arc::new(grep::GrepTool),
         Arc::new(find::FindTool),
         Arc::new(ls::LsTool),
+        Arc::new(web::WebFetchTool::default()),
+        Arc::new(plan::PlanTool),
+        Arc::new(crate::budget::RecallTool),
         Arc::new(todo::TodoTool),
     ]
 }

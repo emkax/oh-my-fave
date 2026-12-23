@@ -4,9 +4,8 @@
 
 import type { CSSProperties, JSX } from 'preact';
 import { startRoleRun, type PlanSummary } from '../actions.ts';
-import type { WorkflowDef, WorkflowRun } from '../agent.tsx';
 import { QUICK_SLASH_COMMANDS } from '../commands.ts';
-import { roleColor, TerminalTools, terminalIcon, terminalLabel, TermTab, useTerminals } from '../panel.tsx';
+import { agentBackendLabel, roleColor, TerminalTools, terminalIcon, terminalLabel, TermTab, useTerminals } from '../panel.tsx';
 import { socket, type TerminalInfo } from '../socket.ts';
 import {
   activeTerminal,
@@ -15,6 +14,7 @@ import {
   paletteOpen,
   ROLE_INFO,
   ROLES,
+  selectedMapNode,
   selectedRole,
   showManager,
   status,
@@ -23,23 +23,8 @@ import {
 } from '../state.ts';
 import { focusTerminal, TerminalView } from '../terminal.tsx';
 import { Empty, Icon, StateBadge, timeAgo, useApi } from '../ui.tsx';
+import { useStructure } from '../structure.ts';
 import { ViewHeader } from './common.tsx';
-
-interface RoleProfile {
-  role: string;
-  allowed_capabilities: string[];
-  allowed_tools: string[];
-  allowed_write_globs: string[];
-  requires_approval: string[];
-  can_spawn_specialists: boolean;
-}
-
-interface RunRow {
-  id: string;
-  role: string;
-  status: string;
-  createdAt: string;
-}
 
 async function launch(kind: 'agent' | 'tui', role?: string): Promise<void> {
   try {
@@ -65,7 +50,7 @@ function SessionView({ term, piReady }: { term: TerminalInfo; piReady: boolean |
           <strong>{terminalLabel(term)}</strong>
         </div>
         <span class="grow" />
-        {term.exited ? <StateBadge state={term.exitCode === 0 ? 'completed' : 'failed'} label={`Exited ${term.exitCode}`} /> : null}
+        {term.exited ? <StateBadge state={term.exitCode === 0 ? 'exited' : 'failed'} kind="session" label={`Exited ${term.exitCode}`} /> : null}
         <TerminalTools t={term} />
         <span class="session-sep" />
         <button class="btn small" onClick={() => (surface.value = 'editor')} title="Continue in the Editor terminal panel">
@@ -106,19 +91,24 @@ function SessionView({ term, piReady }: { term: TerminalInfo; piReady: boolean |
   );
 }
 
+function plural(n: number, word: string): string {
+  return n === 1 ? word : `${word}s`;
+}
+
 export function AgentsView(): JSX.Element {
-  const { data: roles } = useApi<RoleProfile[]>('/api/roles');
-  const { data: wfRuns } = useApi<WorkflowRun[]>('/api/workflow-runs');
-  const { data: runs } = useApi<RunRow[]>('/api/runs');
-  const { data: catalog } = useApi<{ workflows: WorkflowDef[] }>('/api/workflows');
+  const structure = useStructure();
   const { data: plans } = useApi<PlanSummary[]>('/api/plans');
   const { data: doctor } = useApi<{ pi?: { matches_pinned?: boolean } }>('/api/harness/doctor');
   const sessions = useTerminals().filter((t) => t.kind !== 'shell');
   const current = sessions.find((s) => s.id === activeTerminal.value) ?? sessions.at(-1);
+  const totalSkills = structure.skills?.length ?? 0;
 
   return (
     <div class="view">
-      <ViewHeader icon="hubot" title="Agents" subtitle="Role-scoped native Rust agents with policy-enforced write boundaries.">
+      <ViewHeader icon="hubot" title="Agents" subtitle="Eight role-scoped agents. The badge on each card says what it is doing now; the numbers are what its role profile allows.">
+        <button class="btn" onClick={() => showManager('map')}>
+          <Icon name="globe" /> Agent Map
+        </button>
         <button class="btn" onClick={() => void launch('tui')}>
           <Icon name="dashboard" /> Open TUI launcher
         </button>
@@ -127,52 +117,77 @@ export function AgentsView(): JSX.Element {
         <div class="roster">
           {ROLES.map((r) => {
             const info = ROLE_INFO[r]!;
-            const profile = roles?.find((p) => p.role === r);
-            const mine = (wfRuns ?? []).filter((w) => w.effective_role === r);
-            const roleRuns = (runs ?? []).filter((x) => x.role === r);
-            const eligible = (catalog?.workflows ?? []).filter((w) => w.eligible_roles.includes(r));
-            const waiting = mine.filter((w) => w.state === 'waiting_approval' || w.state === 'waiting_input').length;
-            const live = sessions.filter((s) => s.role === r && !s.exited).length;
-            const last = mine[0];
+            const st = structure.stats[r]!;
+            const profile = st.profile;
+            const last = st.lastRun;
             return (
-              <div key={r} class={`agent-card ${selectedRole.value === r ? 'on' : ''}`} style={{ '--role': info.color } as CSSProperties} onClick={() => (selectedRole.value = r)}>
-                <div class="row gap">
+              <div
+                key={r}
+                class={`agent-card ${selectedRole.value === r ? 'on' : ''}`}
+                style={{ '--role': info.color } as CSSProperties}
+                onClick={() => (selectedRole.value = r)}
+                role="button"
+                tabIndex={0}
+                aria-pressed={selectedRole.value === r}
+                aria-label={`${info.label}: ${st.activity.label}`}
+                onKeyDown={(e) => {
+                  if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault();
+                    selectedRole.value = r;
+                  }
+                }}
+              >
+                <div class="agent-card-head">
                   <span class="role-dot">{info.short}</span>
-                  <strong>{info.label}</strong>
+                  <strong class="ellipsis">{info.label}</strong>
                   <span class="grow" />
-                  {live ? <span class="tag tone-run">{live} live</span> : null}
-                  {waiting ? <span class="tag tone-wait">{waiting} waiting</span> : null}
+                  <span class={`badge tone-${st.activity.tone}`} title={st.activity.hint}>
+                    <Icon name={st.activity.icon} class={st.activity.spin ? 'codicon-modifier-spin' : ''} />
+                    {st.activity.label}
+                  </span>
                 </div>
                 <div class="muted small agent-summary">{info.summary}</div>
                 <div class="agent-stats">
-                  <span title="Allowed tools">
-                    <Icon name="tools" /> {profile?.allowed_tools.length ?? '–'}
-                  </span>
-                  <span title="Allowed capabilities">
-                    <Icon name="key" /> {profile?.allowed_capabilities.length ?? '–'}
-                  </span>
-                  <span title="Eligible workflows">
-                    <Icon name="symbol-event" /> {eligible.length}
-                  </span>
-                  <span title="Runs">
-                    <Icon name="history" /> {mine.length + roleRuns.length}
-                  </span>
+                  <div class="stat" title={`${info.label} can load ${st.skills} of ${totalSkills} skills`}>
+                    <span class="stat-value">{structure.skills ? st.skills : '–'}</span>
+                    <span class="stat-label">{plural(st.skills, 'skill')}</span>
+                  </div>
+                  <div class="stat" title="Tools this role's profile allows">
+                    <span class="stat-value">{profile?.allowed_tools.length ?? '–'}</span>
+                    <span class="stat-label">{plural(profile?.allowed_tools.length ?? 0, 'tool')}</span>
+                  </div>
+                  <div class="stat" title="Workflows this role is eligible to run">
+                    <span class="stat-value">{structure.workflows ? st.workflows : '–'}</span>
+                    <span class="stat-label">{plural(st.workflows, 'workflow')}</span>
+                  </div>
+                  <div class="stat" title="Workflow runs recorded for this role">
+                    <span class="stat-value">{structure.runs ? st.totalRuns : '–'}</span>
+                    <span class="stat-label">{plural(st.totalRuns, 'run')}</span>
+                  </div>
+                </div>
+                <div class="agent-last">
+                  {last ? (
+                    <>
+                      <span class="muted">Last run</span>
+                      <code>/{last.resolved_command}</code>
+                      <StateBadge state={last.state} kind="workflow" />
+                      <span class="muted small">{timeAgo(last.created_at)}</span>
+                    </>
+                  ) : (
+                    <span class="muted small">No workflow runs yet</span>
+                  )}
                   {profile?.can_spawn_specialists ? (
-                    <span title="Can delegate to specialists">
-                      <Icon name="type-hierarchy-sub" />
+                    <span class="tag" title="Can delegate to specialists, never with more permissions than it has">
+                      <Icon name="type-hierarchy-sub" /> Delegates
+                    </span>
+                  ) : null}
+                  {profile && profile.allowed_write_globs.length === 0 ? (
+                    <span class="tag" title="No write scope: this role cannot change files">
+                      <Icon name="eye" /> Read only
                     </span>
                   ) : null}
                 </div>
-                {last ? (
-                  <div class="row gap small">
-                    <code>/{last.resolved_command}</code>
-                    <StateBadge state={last.state} />
-                    <span class="muted">{timeAgo(last.created_at)}</span>
-                  </div>
-                ) : (
-                  <div class="muted small">No workflow runs yet</div>
-                )}
-                <div class="row gap wrap" onClick={(e) => e.stopPropagation()}>
+                <div class="agent-actions" onClick={(e) => e.stopPropagation()}>
                   <button class="btn small primary" onClick={() => void launch('agent', r)}>
                     <Icon name="hubot" /> Launch
                   </button>
@@ -180,24 +195,37 @@ export function AgentsView(): JSX.Element {
                     class="btn small"
                     onClick={() => {
                       selectedRole.value = r;
-                      launcherCommand.value = eligible[0]?.command ?? null;
+                      launcherCommand.value = structure.workflows?.find((w) => w.eligible_roles.includes(r))?.command ?? null;
                       workflowsTab.value = 'catalog';
                       showManager('workflows');
                     }}
                   >
                     <Icon name="play" /> Workflow
                   </button>
-                  <button class="btn small" onClick={() => void startRoleRun(plans ?? [], r)}>
+                  <button class="btn small" onClick={() => void startRoleRun(plans ?? [], r)} title="Start a deterministic offline role run against a plan">
                     <Icon name="history" /> Offline run
                   </button>
                   <button
-                    class="btn small"
+                    class="icon-btn"
+                    title={`${info.label} permissions and tools`}
+                    aria-label={`${info.label} permissions and tools`}
                     onClick={() => {
                       selectedRole.value = r;
                       showManager('context');
                     }}
                   >
                     <Icon name="shield" />
+                  </button>
+                  <button
+                    class="icon-btn"
+                    title={`Show ${info.label} in the Agent Map`}
+                    aria-label={`Show ${info.label} in the Agent Map`}
+                    onClick={() => {
+                      selectedMapNode.value = `role:${r}`;
+                      showManager('map');
+                    }}
+                  >
+                    <Icon name="globe" />
                   </button>
                 </div>
               </div>
@@ -219,7 +247,7 @@ export function AgentsView(): JSX.Element {
             <SessionView key={current.id} term={current} piReady={doctor?.pi?.matches_pinned} />
           ) : (
             <Empty icon="hubot" title="No live agent sessions">
-              <span>Launch an agent to open a native Rust coding session scoped to that role.</span>
+              <span>Launch an agent to open a {agentBackendLabel()} session scoped to that role.</span>
               <button class="btn primary" onClick={() => void launch('agent', selectedRole.value)}>
                 <Icon name="hubot" /> Launch {ROLE_INFO[selectedRole.value]?.label}
               </button>

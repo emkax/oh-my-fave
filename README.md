@@ -106,14 +106,15 @@ ohmyfave report <RUN_ID> --format md
 | GitHub REST/GraphQL, outbox sync, HMAC-SHA256 webhooks & doc/design connectors | Verified via mock & loopback HTTP | Real `reqwest` tested against `TcpListener`; webhooks & connectors verified with mocks |
 | Workflow templates (`feature`, `bugfix`, `refactor`) & 64-tool deferred discovery | Verified locally | `>= 40%` token reduction verified across all 8 roles |
 | Native Rust agent (`ohmyfave-agent`) & CLI/TUI/workflow/role/skill integration | Verified on Windows & Linux | Supports `--role`, `.ohmyfave/roles` / `config/roles`, repo `skills/`, and `/workflows` bridge; see [`crates/harness-agent/README.md`](crates/harness-agent/README.md) |
-| Web & Electron Desktop GUI (`gui/`) | Verified locally | Loopback Bearer + CSP + sandboxed Electron (`desktop/main.ts`, `e2e/smoke.mjs`) |
+| Native agent subagents (`task`), `apply_patch`, `web_fetch`, background jobs | Verified on Linux (scripted model) | Subagents never exceed the caller's mode or role; `web_fetch` reaches public hosts only; live-model and Windows job cleanup unverified ([ADR-0009](docs/adr/0009-native-agent-subagents-and-tools.md)) |
+| Web & Electron Desktop GUI (`gui/`) | Verified locally | Loopback Bearer + CSP + sandboxed Electron (`desktop/main.ts`, `e2e/smoke.mjs`); FAVE design, Skills matrix and 3D Agent Map ([ADR-0008](docs/adr/0008-gui-fave-design-status-and-agent-map.md)) |
 | Live LLM model prompting & live GitHub writes | Unverified (credential-gated) | Requires `ANTHROPIC_API_KEY`/`OPENAI_API_KEY` or `GITHUB_TOKEN` + explicit approval |
 | Live `docker run` workload / macOS `sandbox-exec` spawn / `cargo-audit` | Unverified on this host | `DockerContainer` ready via `doctor`; macOS SBPL tested as profile generator on Windows |
 
 ## Dual Agent Backends, Desktop GUI, & Low-TBW Development
 
 - **Agent Backends (`native` vs `pi`):** Defaults to the standalone Rust agent runtime (`--agent-backend native` / `ohmyfave-agent`, [ADR-0006](docs/adr/0006-native-rust-agent.md)), with guarded upstream Pi `0.85.1` available via `--agent-backend pi` or `OHMYFAVE_AGENT_BACKEND=pi`. Toggle at runtime inside the TUI with `b`, pass `ohmyfave launch --role <role> --backend native|pi`, or switch in GUI Settings (`Ctrl+,`).
-- **Desktop & Web GUI (`gui/`):** Implemented per [ADR-0005](docs/adr/0005-desktop-gui.md) with strict loopback binding, per-session Bearer tokens, zero `unsafe-inline` scripts, and a sandboxed Electron shell (`gui/desktop/main.ts`, `gui/desktop/preload.ts`). From `gui/`, run `npm run check`, `npm run e2e`, `npm run start`, or `npm run electron`.
+- **Desktop & Web GUI (`gui/`):** Implemented per [ADR-0005](docs/adr/0005-desktop-gui.md), styled after the FAVE Solution brand with a Skills view and a 3D Agent Map per [ADR-0008](docs/adr/0008-gui-fave-design-status-and-agent-map.md), with strict loopback binding, per-session Bearer tokens, zero `unsafe-inline` scripts, and a sandboxed Electron shell (`gui/desktop/main.ts`, `gui/desktop/preload.ts`). From `gui/`, run `npm run check`, `npm run e2e`, `npm run start`, or `npm run electron`.
 - **Windows & Linux Parity:** Both OS targets are supported first-class without removing POSIX isolation or shell behavior (`.\scripts\setup-pi.ps1` and `./scripts/setup-pi.sh`).
 - **Low-TBW / Low-Disk Builds:** On Windows PowerShell, source `. .\scripts\low-disk-cargo-env.ps1` (`CARGO_INCREMENTAL=0`, debuginfo `0`) before building or testing `-p harness-agent` / `-p harness-cli`; on Linux tmpfs setups, source `./scripts/ram-cargo-env.sh`.
 

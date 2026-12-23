@@ -2,6 +2,7 @@
 //! an async `execute`. The registry turns them into model tool specs.
 
 pub mod bash;
+pub mod code;
 pub mod edit;
 pub mod find;
 pub mod grep;
@@ -9,6 +10,7 @@ pub mod jobs;
 pub mod ls;
 pub mod patch;
 pub mod read;
+pub mod search;
 pub mod task;
 pub mod todo;
 pub mod web;
@@ -128,6 +130,11 @@ pub struct ToolContext {
     /// Background shell jobs, shared with subagents. Dropping the last
     /// reference kills every job still running.
     pub jobs: Arc<jobs::JobTable>,
+    /// Repository index, built on first use and shared with subagents.
+    pub repo: Arc<crate::repo::RepoCache>,
+    /// AGENTS.md / CLAUDE.md files already in the model's context, so a
+    /// nested guide is added to a tool result only the first time.
+    pub guides_seen: Arc<Mutex<crate::repo::notes::GuideTracker>>,
 }
 
 /// Strips Windows extended-length verbatim prefixes (`\\?\` / `\\?\UNC\`) so canonical
@@ -154,7 +161,6 @@ impl ToolContext {
             .map(strip_verbatim_prefix)
             .unwrap_or(cwd);
         Self {
-            cwd,
             shell: default_shell(),
             redactor: Arc::new(Redactor::default()),
             secret_env: Arc::new(Vec::new()),
@@ -164,6 +170,9 @@ impl ToolContext {
             extra_env: Arc::new(Vec::new()),
             depth: 0,
             jobs: jobs::JobTable::new(),
+            repo: crate::repo::RepoCache::new(&cwd),
+            guides_seen: Arc::new(Mutex::new(crate::repo::notes::GuideTracker::default())),
+            cwd,
         }
     }
 
@@ -335,6 +344,8 @@ pub fn spec(t: &dyn Tool) -> ToolSpec {
 pub fn builtin_tools() -> Vec<Arc<dyn Tool>> {
     vec![
         Arc::new(read::ReadTool),
+        Arc::new(search::SearchTool),
+        Arc::new(code::CodeTool),
         Arc::new(write::WriteTool),
         Arc::new(edit::EditTool),
         Arc::new(patch::ApplyPatchTool),

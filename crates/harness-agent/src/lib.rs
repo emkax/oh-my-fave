@@ -19,6 +19,7 @@ pub mod nav;
 pub mod permission;
 pub mod provider;
 pub mod redact;
+pub mod repo;
 pub mod resources;
 pub mod rpc;
 pub mod runtime;

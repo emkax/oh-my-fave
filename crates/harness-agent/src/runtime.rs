@@ -340,6 +340,9 @@ impl Runtime {
             let nav = crate::nav::build_workspace_map(&cwd, 3, 500);
             (!nav.compact_map.is_empty()).then_some(nav.compact_map)
         };
+        ctx.guides_seen = Arc::new(Mutex::new(crate::repo::notes::GuideTracker::with_base(
+            context_files.iter().map(|f| f.path.clone()),
+        )));
         let (agents, agent_warnings) = load_agents(&agent_dir, &cwd, !opts.no_project_config);
         if settings.subagents.enabled {
             let resolve_model: Option<ModelResolver> = if provider_override {
@@ -612,11 +615,13 @@ impl Runtime {
         let provider = self.provider.clone();
         let settings = self.settings.compaction.clone();
         let session = self.session.clone();
+        let guides = self.ctx.guides_seen.clone();
         Some(Arc::new(
             move |messages: &[Message], model: &ModelInfo, abort: &AbortSignal| {
                 let provider = provider.clone();
                 let settings = settings.clone();
                 let session = session.clone();
+                let guides = guides.clone();
                 let messages = messages.to_vec();
                 let model = model.clone();
                 let abort = abort.clone();
@@ -635,6 +640,10 @@ impl Runtime {
                     .await
                     .ok()??;
                     record_compaction(&session, &messages, &c).ok()?;
+                    // Nested guides shown in tool results were summarized away.
+                    if let Ok(mut g) = guides.lock() {
+                        g.reset();
+                    }
                     let mut out = vec![crate::session::summary_message(&c.summary)];
                     out.extend_from_slice(&messages[c.cut..]);
                     Some(CompactionOutcome {
@@ -803,6 +812,7 @@ impl Runtime {
         };
         record_compaction(&self.session, &messages, &c)?;
         self.usage.add(&c.usage);
+        self.reset_guides();
         Ok(Some(c))
     }
 
@@ -820,6 +830,7 @@ impl Runtime {
         // A new conversation does not know about the old one's background
         // jobs; dropping the table stops them.
         self.ctx.jobs = crate::tools::jobs::JobTable::new();
+        self.reset_guides();
         Ok(())
     }
 
@@ -827,7 +838,14 @@ impl Runtime {
         let s = Session::open(path)?;
         self.session = Arc::new(Mutex::new(s));
         self.usage = self.session_usage();
+        self.reset_guides();
         Ok(())
+    }
+
+    fn reset_guides(&self) {
+        if let Ok(mut g) = self.ctx.guides_seen.lock() {
+            g.reset();
+        }
     }
 
     pub fn sessions(&self) -> Vec<crate::session::SessionInfo> {

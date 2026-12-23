@@ -22,7 +22,7 @@ use crate::model::{ModelInfo, ThinkingLevel};
 use crate::permission::{CallFacts, Decision, Gate};
 use crate::provider::{Provider, ProviderRequest, StreamEvent, retry_delay};
 use crate::settings::{QueueMode, RetrySettings};
-use crate::tools::{CallScope, Tool, ToolContext, ToolOutput, spec};
+use crate::tools::{CallScope, Tool, ToolContext, ToolKind, ToolOutput, spec};
 use crate::types::{
     AssistantMessage, Content, Message, StopReason, ToolCall, ToolResultMessage, ToolSpec, Usage,
     now_ms,
@@ -710,6 +710,58 @@ impl Agent {
             .collect()
     }
 
+    /// Adds repository notes to a finished tool call: instructions from a
+    /// nested AGENTS.md the first time a file below it is touched, and the
+    /// impact of an edit. Marks edited files for re-indexing.
+    async fn annotate(&self, kind: ToolKind, facts: &CallFacts, out: &mut ToolOutput) {
+        if out.is_error || !matches!(kind, ToolKind::Read | ToolKind::Edit) {
+            return;
+        }
+        let inside: Vec<std::path::PathBuf> = facts
+            .paths
+            .iter()
+            .filter(|p| p.starts_with(&self.ctx.cwd) && **p != self.ctx.cwd)
+            .cloned()
+            .collect();
+        let mut notes: Vec<String> = Vec::new();
+        if kind == ToolKind::Edit && !inside.is_empty() {
+            self.ctx.repo.mark_dirty(&inside);
+            let diff = out
+                .details
+                .as_ref()
+                .and_then(|d| d.get("diff"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let changed = crate::repo::notes::added_lines(&diff);
+            if !changed.is_empty() {
+                let idx = self.ctx.repo.get_async().await;
+                for (path, lines) in changed.iter().take(3) {
+                    let path = path.rsplit(" → ").next().unwrap_or(path);
+                    if let Some(n) = crate::repo::notes::impact_note(&idx, path, lines) {
+                        notes.push(if changed.len() > 1 {
+                            format!("{path}: {n}")
+                        } else {
+                            n
+                        });
+                    }
+                }
+            }
+        }
+        let guides = crate::repo::notes::new_guides(&self.ctx.cwd, &inside, &self.ctx.guides_seen);
+        if !guides.is_empty() {
+            notes.push(
+                self.ctx
+                    .redactor
+                    .redact(&crate::repo::notes::render_guides(&guides)),
+            );
+        }
+        if !notes.is_empty() {
+            out.content
+                .push(Content::text(format!("\n{}", notes.join("\n\n"))));
+        }
+    }
+
     async fn run_one(&self, call: &ToolCall, h: &RunHandles<'_>) -> ToolResultMessage {
         let emit = |e: AgentEvent| {
             let _ = h.events.send(e);
@@ -833,7 +885,7 @@ impl Agent {
                 partial: chunk.to_string(),
             });
         };
-        let out: ToolOutput = tool
+        let mut out: ToolOutput = tool
             .execute_scoped(
                 args,
                 CallScope {
@@ -846,6 +898,7 @@ impl Agent {
                 },
             )
             .await;
+        self.annotate(tool.kind(), &facts, &mut out).await;
         let result = ToolResultMessage {
             tool_call_id: call.id.clone(),
             tool_name: call.name.clone(),

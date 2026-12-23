@@ -1,0 +1,392 @@
+{
+  "cases": [
+    {
+      "baseline": {
+        "recall@5": 1.0,
+        "reciprocalRank": 1.0,
+        "top": [
+          "src/services/token.service.ts",
+          "src/controllers/auth.controller.ts",
+          "src/routes/auth.routes.ts",
+          "src/server.ts",
+          "src/models/session.model.ts"
+        ]
+      },
+      "locate": {
+        "readTokens": 1123,
+        "recall@5": 1.0,
+        "reciprocalRank": 1.0,
+        "testRecall@4": 1.0,
+        "top": [
+          "src/services/token.service.ts",
+          "src/controllers/auth.controller.ts",
+          "src/middleware/authenticate.ts",
+          "src/models/session.model.ts",
+          "src/models/user.model.ts"
+        ]
+      },
+      "repo": "authapp",
+      "task": "Users get logged out after refreshing their session: the refresh token is rejected even though it has not expired"
+    },
+    {
+      "baseline": {
+        "recall@5": 0.6666666666666666,
+        "reciprocalRank": 1.0,
+        "top": [
+          "src/controllers/auth.controller.ts",
+          "src/models/user.model.ts",
+          "src/routes/auth.routes.ts",
+          "src/ui/LoginForm.tsx"
+        ]
+      },
+      "locate": {
+        "readTokens": 1102,
+        "recall@5": 1.0,
+        "reciprocalRank": 1.0,
+        "testRecall@4": 1.0,
+        "top": [
+          "src/controllers/auth.controller.ts",
+          "src/models/user.model.ts",
+          "src/services/password.service.ts",
+          "src/routes/auth.routes.ts",
+          "src/middleware/authenticate.ts"
+        ]
+      },
+      "repo": "authapp",
+      "task": "perbaiki bug autentikasi: login gagal walaupun kata sandi pengguna benar"
+    },
+    {
+      "baseline": {
+        "recall@5": 0.5,
+        "reciprocalRank": 0.5,
+        "top": [
+          "src/routes/auth.routes.ts",
+          "src/middleware/authenticate.ts",
+          "src/routes/payment.routes.ts",
+          "src/server.ts",
+          "src/controllers/auth.controller.ts"
+        ]
+      },
+      "locate": {
+        "readTokens": 1129,
+        "recall@5": 1.0,
+        "reciprocalRank": 1.0,
+        "testRecall@4": 1.0,
+        "top": [
+          "src/middleware/authenticate.ts",
+          "src/routes/auth.routes.ts",
+          "src/controllers/auth.controller.ts",
+          "src/services/token.service.ts",
+          "src/server.ts"
+        ]
+      },
+      "repo": "authapp",
+      "task": "Requests with a lowercase 'bearer' prefix get 401 from the auth middleware"
+    },
+    {
+      "baseline": {
+        "recall@5": 1.0,
+        "reciprocalRank": 1.0,
+        "top": [
+          "src/services/payment.service.ts",
+          "src/routes/payment.routes.ts",
+          "src/utils/format.ts"
+        ]
+      },
+      "locate": {
+        "readTokens": 661,
+        "recall@5": 1.0,
+        "reciprocalRank": 1.0,
+        "testRecall@4": 1.0,
+        "top": [
+          "src/services/payment.service.ts",
+          "src/routes/payment.routes.ts",
+          "src/services/stripe.client.ts",
+          "src/models/invoice.model.ts",
+          "src/utils/format.ts"
+        ]
+      },
+      "repo": "authapp",
+      "task": "Refund amounts are off by one cent for some values"
+    },
+    {
+      "baseline": {
+        "recall@5": 0.0,
+        "reciprocalRank": 0.0,
+        "top": []
+      },
+      "locate": {
+        "readTokens": 876,
+        "recall@5": 1.0,
+        "reciprocalRank": 1.0,
+        "testRecall@4": 1.0,
+        "top": [
+          "src/services/email.service.ts",
+          "src/routes/notify.routes.ts",
+          "src/config.ts",
+          "src/models/user.model.ts",
+          "src/controllers/auth.controller.ts"
+        ]
+      },
+      "repo": "authapp",
+      "task": "Emails are sent from the wrong sender address"
+    },
+    {
+      "baseline": {
+        "recall@5": 1.0,
+        "reciprocalRank": 0.5,
+        "top": [
+          "app/api/orders.py",
+          "app/services/pricing.py",
+          "app/models/order.py",
+          "app/services/coupons.py",
+          "app/main.py"
+        ]
+      },
+      "locate": {
+        "readTokens": 471,
+        "recall@5": 1.0,
+        "reciprocalRank": 1.0,
+        "testRecall@4": 1.0,
+        "top": [
+          "app/services/pricing.py",
+          "app/services/coupons.py",
+          "app/models/order.py",
+          "app/api/orders.py",
+          "app/main.py"
+        ]
+      },
+      "repo": "shop",
+      "task": "Order total ignores the coupon discount"
+    },
+    {
+      "baseline": {
+        "recall@5": 0.6666666666666666,
+        "reciprocalRank": 0.5,
+        "top": [
+          "app/api/orders.py",
+          "app/services/pricing.py",
+          "app/models/order.py"
+        ]
+      },
+      "locate": {
+        "readTokens": 471,
+        "recall@5": 1.0,
+        "reciprocalRank": 1.0,
+        "testRecall@4": 1.0,
+        "top": [
+          "app/services/pricing.py",
+          "app/services/coupons.py",
+          "app/api/orders.py",
+          "app/models/order.py",
+          "app/main.py"
+        ]
+      },
+      "repo": "shop",
+      "task": "pesanan: diskon kupon tidak diterapkan pada total harga"
+    },
+    {
+      "baseline": {
+        "recall@5": 1.0,
+        "reciprocalRank": 1.0,
+        "top": [
+          "app/auth/jwt.py",
+          "app/api/users.py",
+          "app/models/order.py",
+          "app/api/orders.py",
+          "app/auth/deps.py"
+        ]
+      },
+      "locate": {
+        "readTokens": 605,
+        "recall@5": 1.0,
+        "reciprocalRank": 1.0,
+        "testRecall@4": 1.0,
+        "top": [
+          "app/auth/jwt.py",
+          "app/auth/deps.py",
+          "app/models/user.py",
+          "app/api/users.py",
+          "app/api/orders.py"
+        ]
+      },
+      "repo": "shop",
+      "task": "An invalid JWT on GET /users/me should return 401 instead of crashing"
+    },
+    {
+      "baseline": {
+        "recall@5": 1.0,
+        "reciprocalRank": 1.0,
+        "top": [
+          "crates/harness-agent/src/tools/web.rs",
+          "crates/harness-agent/src/repo/lang.rs",
+          "crates/harness-agent/src/auth.rs",
+          "gui/web/socket.ts",
+          "gui/server/cli.ts"
+        ]
+      },
+      "locate": {
+        "readTokens": 5013,
+        "recall@5": 1.0,
+        "reciprocalRank": 1.0,
+        "testRecall@4": 1.0,
+        "top": [
+          "crates/harness-agent/src/tools/web.rs",
+          "crates/harness-agent/src/permission.rs",
+          "crates/harness-agent/src/tools/mod.rs",
+          "crates/harness-agent/src/provider/mod.rs",
+          "crates/harness-agent/src/lib.rs"
+        ]
+      },
+      "repo": "self",
+      "task": "web_fetch follows a redirect to a private IP address"
+    },
+    {
+      "baseline": {
+        "recall@5": 1.0,
+        "reciprocalRank": 0.2,
+        "top": [
+          "crates/harness-agent/src/rpc.rs",
+          "crates/harness-pi/src/factory.rs",
+          "crates/harness-agent/src/repo/mod.rs",
+          "crates/harness-agent/src/repo/locate.rs",
+          "crates/harness-agent/src/tools/patch.rs"
+        ]
+      },
+      "locate": {
+        "readTokens": 8042,
+        "recall@5": 1.0,
+        "reciprocalRank": 1.0,
+        "testRecall@4": 1.0,
+        "top": [
+          "crates/harness-agent/src/tools/patch.rs",
+          "crates/harness-agent/src/tools/write.rs",
+          "crates/harness-agent/src/compaction.rs",
+          "crates/harness-agent/src/tools/mod.rs",
+          "crates/harness-agent/src/permission.rs"
+        ]
+      },
+      "repo": "self",
+      "task": "apply_patch leaves files half-changed when a later write fails"
+    },
+    {
+      "baseline": {
+        "recall@5": 0.5,
+        "reciprocalRank": 0.3333333333333333,
+        "top": [
+          "crates/harness-cli/src/cli.rs",
+          "crates/harness-agent/src/runtime.rs",
+          "crates/harness-agent/src/subagent.rs",
+          "crates/harness-agent/src/model.rs",
+          "crates/harness-agent/src/permission.rs"
+        ]
+      },
+      "locate": {
+        "readTokens": 8670,
+        "recall@5": 1.0,
+        "reciprocalRank": 1.0,
+        "testRecall@4": 1.0,
+        "top": [
+          "crates/harness-agent/src/subagent.rs",
+          "crates/harness-agent/src/permission.rs",
+          "crates/harness-agent/src/tools/task.rs",
+          "crates/harness-agent/src/settings.rs",
+          "crates/harness-agent/src/runtime.rs"
+        ]
+      },
+      "repo": "self",
+      "task": "A subagent can run in yolo mode when its parent is in ask mode"
+    },
+    {
+      "baseline": {
+        "recall@5": 1.0,
+        "reciprocalRank": 0.5,
+        "top": [
+          "crates/harness-pi/src/factory.rs",
+          "crates/harness-agent/src/permission.rs",
+          "crates/harness-workflow/src/native/recipes_p1.rs",
+          "crates/harness-cli/src/tui/mod.rs",
+          "crates/harness-agent/src/rpc.rs"
+        ]
+      },
+      "locate": {
+        "readTokens": 8688,
+        "recall@5": 1.0,
+        "reciprocalRank": 1.0,
+        "testRecall@4": 1.0,
+        "top": [
+          "crates/harness-agent/src/permission.rs",
+          "crates/harness-agent/src/tools/patch.rs",
+          "crates/harness-workspace/src/worktree.rs",
+          "crates/harness-agent/src/subagent.rs",
+          "crates/harness-agent/src/settings.rs"
+        ]
+      },
+      "repo": "self",
+      "task": "The permission gate lets a write through a symlink escape the workspace"
+    },
+    {
+      "baseline": {
+        "recall@5": 1.0,
+        "reciprocalRank": 1.0,
+        "top": [
+          "crates/harness-agent/src/tools/jobs.rs",
+          "crates/harness-agent/src/runtime.rs",
+          "crates/harness-agent/src/rpc.rs",
+          "crates/harness-agent/src/session.rs",
+          "crates/harness-pi/src/factory.rs"
+        ]
+      },
+      "locate": {
+        "readTokens": 8231,
+        "recall@5": 1.0,
+        "reciprocalRank": 1.0,
+        "testRecall@4": 1.0,
+        "top": [
+          "crates/harness-agent/src/tools/jobs.rs",
+          "crates/harness-agent/src/tools/bash.rs",
+          "crates/harness-agent/src/runtime.rs",
+          "crates/harness-agent/src/session.rs",
+          "crates/harness-agent/src/tools/mod.rs"
+        ]
+      },
+      "repo": "self",
+      "task": "A background job keeps running after the session ends"
+    }
+  ],
+  "summary": {
+    "baseline": {
+      "mrr": 0.6564102564102564,
+      "readTokensTop5Whole": 260914,
+      "recall@5": 0.7948717948717948
+    },
+    "cases": 13,
+    "goldTokens": 46335,
+    "indexed": [
+      {
+        "buildMs": 37,
+        "files": 28,
+        "repo": "authapp",
+        "symbols": 36
+      },
+      {
+        "buildMs": 16,
+        "files": 18,
+        "repo": "shop",
+        "symbols": 24
+      },
+      {
+        "buildMs": 2214,
+        "files": 495,
+        "repo": "self",
+        "symbols": 4232
+      }
+    ],
+    "locate": {
+      "mrr": 1.0,
+      "readTokens": 45082,
+      "recall@5": 1.0,
+      "testRecall@4": 1.0
+    }
+  }
+}

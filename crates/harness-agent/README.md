@@ -23,6 +23,43 @@ $CARGO_TARGET_DIR/debug/ohmyfave-agent --help
 ram_cargo_clean                       # free the RAM when done
 ```
 
+### Build cost
+
+Measured on 2026-12-23 on Linux (4 vCPU, 7.8 GiB RAM, no swap, rustc
+1.100.1), `--offline --locked`, cold target dir in `/dev/shm`. The disk
+usage of `/` was the same before and after (13 GB), so nothing was written
+to the SSD apart from the existing `~/.cargo/registry` cache (227 MB).
+
+| Step | With `ram-cargo-env.sh` | With Cargo defaults (debug info + incremental) |
+|---|---|---|
+| Cold `cargo build --bins` | 23.9 s, target 429 MB | 30.3 s, target 1014 MB (178 MB incremental cache) |
+| `ohmyfave-agent` debug binary | 28.9 MB | 122.7 MB |
+| Add `cargo test --no-run` | +6.0 s, target 515 MB | +10.3 s, target 1.7 GB |
+| Run the test suite | 10.0 s wall | not measured |
+| Rebuild after touching `src/lib.rs` | 5.7 s | not measured |
+| Cold `--release` build | 52.9 s, +385 MB (total 899 MB) | |
+| Release binary | 11.9 MB, 8.8 MB stripped | |
+
+The script cuts the debug + test target dir by 70% (1.7 GB to 515 MB) and the
+debug binary by 76%. A debug, test and release build together peak at
+899 MB, which fits the 3.9 GB tmpfs with room for `rustc`.
+
+The dependency graph has 15 direct dependencies, 158 unique crates (163 with
+build scripts) and 206 compile units. The slowest units are `harness-agent`
+itself (4.6 s), `tokio` (4.1 s), `rustls` (3.9 s), `syn` 3 (3.7 s),
+`clap_builder` (2.3 s), `darling_core` (2.2 s) and `syn` 2 (2.2 s). TLS
+(`rustls`, `ring`) and the proc-macro stack (`syn`, `darling` through
+ratatui's `instability`, `clap_derive`) dominate.
+
+Four crates are built twice: `syn` 2/3 (ratatui's `strum_macros` vs clap and
+darling), `base64` 0.22/0.23 (this crate vs `hyper-util`), `getrandom`
+0.2/0.4 (`ring` vs `uuid`) and `unicode-width` 0.1/0.2 (ratatui's
+`unicode-truncate`). All are transitive, so removing them means upgrading
+ratatui or reqwest. That is not done here.
+
+New tools and subagents must not add crates. They reuse `reqwest`, `tokio`
+and `serde_json`, which are already in the graph.
+
 ## Quick start
 
 ```sh

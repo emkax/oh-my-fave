@@ -36,15 +36,15 @@ Add a new workspace crate `crates/harness-agent` with a binary `ohmyfave-agent`:
 
 ## Build and disk policy
 
-The operator asked not to run Rust builds that grow the SSD. This host has no swap, so `/dev/shm` (tmpfs) is RAM only. All builds of this crate use:
+The operator asked not to run Rust builds that grow the SSD. This host has no swap, so `/dev/shm` (tmpfs) is RAM only. All builds of this crate use `scripts/ram-cargo-env.sh` (Linux) or `scripts/low-disk-cargo-env.ps1` (Windows):
 
 ```sh
-export CARGO_TARGET_DIR=/dev/shm/ohmyfave-target
-export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+source scripts/ram-cargo-env.sh   # CARGO_TARGET_DIR on tmpfs, CARGO_INCREMENTAL=0, debug info off
 cargo test -p harness-agent --offline
+ram_cargo_clean
 ```
 
-Only `harness-agent` is built (no `--workspace`), with no debug info and no incremental cache, and the target dir is deleted at the end. Nothing is written to `target/` in the repository.
+Only `harness-agent` is built (no `--workspace`), with no debug info and no incremental cache, and the target dir is deleted at the end. Nothing is written to `target/` in the repository. Measured cost (cold debug build 23.9 s and 429 MB, debug + tests 515 MB instead of 1.7 GB with Cargo defaults) is in the [crate README](../../crates/harness-agent/README.md#build-cost).
 
 ## Alternatives considered
 
